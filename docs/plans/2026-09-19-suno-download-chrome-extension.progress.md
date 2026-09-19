@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T14:21:16.771Z
+更新：2026-09-19T14:34:52.614Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -26,8 +26,8 @@
 | 5.3 | human-pending | | | | 程式路徑已在 4.3/5.1 完成（restoreFsaDir needsGesture → 重新授權 → 續傳）；只剩真機 QA，見待站長 |
 | 5.4 | done | 1 | d4aa500 | opus ✓ / sonnet ✓ | OPFS 對 . / .. / a/b / 空名丟 TypeError 實測；5.2 finding 三項補齊 |
 | 6.1 | done | 1 | 975a651 | opus ✓ / sonnet ✓ | icons deterministic、16px 可辨；三張截圖 mock；E2E 平行在高負載 flake（序列 32/32） |
-| 6.2 | in-progress | 1 | | | |
-| 6.3 | todo | | | | |
+| 6.2 | done | 1 | 1718a05 | opus ✓ / sonnet ✓ | 政策逐句有程式證據；需站長決定 4 項（見待站長） |
+| 6.3 | in-progress | 1 | | | |
 | 6.4 | todo | | | | |
 
 狀態：todo · in-progress · done · blocked · skipped（站長指示）
@@ -60,6 +60,7 @@
   2. M-4：下載到一半**重啟 Chrome** → 重開 app → 橫幅 + 「重新授權 <資料夾>」按鈕 → 授權後續傳 → 同上。**記錄**：授權提示是否出現三選一「每次都允許」（回填 §3.3）、Chrome 版本、日期。
   3. L-6：同上流程再跑一次確認可重現。
   不花 credits；Studio route 實測不計 download allowance，但請記錄 before/after。
+- [ ] **Task 6.2 站長決定**：(1) repo `romanticamaj/suno-toolkits` 是否公開——隱私權政策 URL `https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md` 私有會 404，審核直接退件；否則改 GitHub Pages 並同步改 listing/permissions 內的 URL。(2) CWS Dashboard 的發布者名稱與驗證 email（文件刻意不放 email）。(3) **listing 是否保留「Studio 下載路徑依 2026-09 實測不增加每月下載計數」這句**——Sonnet 政策審視認為這是全文風險最高的一句（可能被讀成鼓勵規避第三方額度）；建議從商店文案移除、保留在 repo docs。(4) D7：上架前跑一次真實下載讀 Doctor 的 wav-host；若 host 非 S3，manifest host_permissions 與 permissions.md 都要補。
 - [ ] （可選，Task 6.1）換設計稿：覆蓋 `extension/icons/icon{16,32,48,128}.png` 與 `extension/store/promo-440x280.png`（測試只驗尺寸）；promo 目前無文字，用任意工具加文案後覆蓋。
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
@@ -79,6 +80,7 @@
 - 測試強化（可併入 3.5 或 5.2）：checkWavSize 上界 1.05 尚無測試；readEmbeddedId 的奇數 pad byte 需 make-wav 產生奇數長度 top-level chunk 才能釘住。
 - Task 2.1：test/extension-manifest.test.mjs 的「extension/ 零 http(s):// 字串」守門目前只排除 manifest.json；cs-bridge.js 會含 https://studio-api-prod.suno.com，需把例外放寬為「manifest.json + cs-bridge.js（或一個明確列名的 constants 檔）」，不要刪掉這條測試。
 - Task 1.3（E2E harness）：Playwright 載入 unpacked extension 必須 channel:'chromium' + ignoreDefaultArgs:['--disable-extensions']；品牌 Chrome 151 與 headless shell 都拒絕 --load-extension。headless:true 可用。
+- Task 6.4（文案微調，6.2 驗收建議）：privacy-policy.md:41-43、listing.en.md:55（zh :50）、permissions.md:46,116 的「拒絕超過剩餘額度的批次」加限定「在計數（legacy）路徑上」（quotaGuard 只守 legacy）；privacy-policy.md:45「does not create…」改「does not create, modify or delete any song, playlist or post」；README 上架步驟 5 加「貼上前刪掉 permissions.md 的 D7 blockquote」；listing.zh_TW 開頭「以無損 WAV 加完整 metadata」改「匯出成無損 WAV，並附上完整 metadata」、Doctor 那句三個「V不V」改一兩個；測試 permissions heading 比對改 `#{2,3}`。
 - Task 6.3（E2E 穩定性）：`test:e2e` 平行在機器高負載時 flake（站長機器同時有 100+ 個 Chrome process）；序列 39 s 全綠、平行理想 14 s。決策：`package.json` 的 `test:e2e` 加 `--test-concurrency=3`（折衷），README 註明 CI 可用 1。
 - Task 6.3（打包）：zip **必須排除** `extension/store/**` 與 `extension/*.md`（DESIGN.md、store 文件不該進商店包）；check:ext 的檔案計數會因此變動，測試同步調整。
 - Task 6.3（打包）：build-extension.mjs 的 assertZipShape 應加「check() 走訪到的檔案集合 == zip entries」雙向比對（目前只斷言不該有什麼）；--root 缺值要給清楚錯誤；zip entry 名解碼應看 general-purpose bit 11；Windows 分支 -Command 字串內插對含單引號路徑不安全（改用 '' 跳脫或 -EncodedCommand）。
