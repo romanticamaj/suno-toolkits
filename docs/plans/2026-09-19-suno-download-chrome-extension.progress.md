@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T14:56:12.456Z
+更新：2026-09-19T15:11:12.819Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -28,7 +28,7 @@
 | 6.1 | done | 1 | 975a651 | opus ✓ / sonnet ✓ | icons deterministic、16px 可辨；三張截圖 mock；E2E 平行在高負載 flake（序列 32/32） |
 | 6.2 | done | 1 | 1718a05 | opus ✓ / sonnet ✓ | 政策逐句有程式證據；需站長決定 4 項（見待站長） |
 | 6.3 | done | 1 | 50e8cc5, af28dfd | opus ✓ / sonnet ✓ | zip 30 entries 雙向釘住；release gate；SHA-256 複驗一致；E2E =3 折衷、=1 穩 |
-| 6.4 | in-progress | 1 | | | |
+| 6.4 | done | 3 | 7937d49, 0cc4baf, f8a65c3 | sonnet ✓ / opus ✓ | 第 2、3 輪只修 CLAUDE.md 事實措辭（Node 端測試釘什麼、manifest 版本規則自首次上架起、去掉脆的計數） |
 
 狀態：todo · in-progress · done · blocked · skipped（站長指示）
 
