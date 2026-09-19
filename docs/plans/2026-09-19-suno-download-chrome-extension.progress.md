@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T10:07:59.332Z
+更新：2026-09-19T10:21:57.956Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -13,8 +13,8 @@
 | 2.1 | done | 1 | 9554de2 | opus ✓ / sonnet ✓ | V-E2E-1 = 是；tabs.query({url}) 靠 host permission 可用 |
 | 2.2 | done | 1 | b347f72 | opus ✓ / sonnet ✓ | 真實 bridge 整合 A/B/C 三情境通過；只重連不重送 in-flight |
 | 2.3 | done | 1 | 6dafcf8 | opus ✓ / sonnet ✓ | live-pending: L-1 真機 Doctor；D1 失敗的 skip 邏輯無測試覆蓋（非阻斷） |
-| 3.1 | in-progress | 1 | | | |
-| 3.2 | todo | | | | |
+| 3.1 | done | 2 | c06827c, d157ce6 | opus ✓ / sonnet ✓ | 第 2 輪：acquireActive 回讀確認 + 承認 storage.local 無 CAS；schema 無 force/legacy |
+| 3.2 | in-progress | 1 | | | |
 | 3.3 | todo | | | | |
 | 3.4 | todo | | | | |
 | 3.5 | todo | | | | |
@@ -75,6 +75,7 @@
 - E2E harness 限制（Task 2.2 驗收發現）：由 chrome.tabs.create 開出的分頁會先於 Playwright attach 導覽，context.route 攔不到，會載到真 suno.com（未登入 → no-token）。所有 E2E 都要**先用 context.newPage() 開 mock suno.com 分頁**再讓 SunoClient.connect()，或在 connect 後對新分頁 goto 一次讓 route 生效。Task 2.3/5.1 的 E2E 依此設計。
 - SunoClient ping 最壞牆鐘約 40 s（500 ms timeout + 500 ms sleep × 40），非字面 20 s；UI 顯示「連線中」即可，不算缺陷。
 - Task 5.1 或任何再碰 suno-client.mjs 的 task：#ping 把 bridge 回的 version 保留下來讓 Doctor D1 顯示 bridge 真實版本（現在取 manifest，偵測不到舊 content script）。
+- Task 4.2：UI 在執行中鎖住第二個分頁的開始鈕，是 acquireActive 殘餘競態的兜底（store.mjs 註解引用）。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
