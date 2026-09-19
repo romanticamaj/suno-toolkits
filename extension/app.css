@@ -38,3 +38,43 @@ h1 {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* Doctor panel. Minimal on purpose — Task 4 does the real design; this only has to stay readable
+   when a detail cell holds a long error body. */
+#doctor {
+  margin-top: 1.5rem;
+}
+
+#doctor h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.5rem;
+}
+
+#doctor-results {
+  border-collapse: collapse;
+  margin-top: 0.75rem;
+  width: 100%;
+}
+
+#doctor-results td {
+  padding: 0.25rem 0.5rem 0.25rem 0;
+  vertical-align: top;
+}
+
+#doctor-results td:first-child {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  width: 2.5rem;
+}
+
+#doctor-results .status {
+  width: 1.5rem;
+}
+
+#doctor-results .detail {
+  overflow-wrap: anywhere;
+}
+
+#doctor-summary {
+  color: var(--muted);
+}

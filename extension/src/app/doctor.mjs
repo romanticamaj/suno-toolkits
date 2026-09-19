@@ -1,0 +1,164 @@
+/**
+ * Doctor: seven probes, run in order, that answer on a real Suno session the questions the plan
+ * could only leave open.
+ *
+ * Why this exists rather than "just try a download and see": the failures this project cares about
+ * are the ones that look like success. A suno.com CSP that blocks the ISOLATED world's fetch
+ * (§3.2 D2/D3), a workspace list that comes back 401 because Clerk quietly signed the user out, an
+ * S3 host permission dropped from the manifest — each of those surfaces mid-job as a stalled
+ * progress bar. D3 in particular IS the CSP answer: a `__error: 0` with a network-layer message in
+ * `body` is what a CSP block looks like from in here, so that detail is shown verbatim (minus the
+ * token, which never appears in it) and the user is asked to report it.
+ *
+ * 站長決策 §0 principle 3 is enforced here by construction: D2 proves a token exists by reporting
+ * its length and first six characters. Nothing logs it, nothing stores it, and the full string is
+ * never put in the DOM.
+ *
+ * Every dependency is injected — `chrome`, the `client`, the output mode — so the probes stay
+ * testable and so nothing in this file reaches for a global that only exists inside the extension.
+ */
+import { billingShape, decideWavRoute } from '../core/billing.mjs';
+
+/**
+ * Every user-facing string in one place. Task 4.3 moves these into _locales and replaces the
+ * object with chrome.i18n lookups; until then English only, so that move is a one-file change.
+ */
+export const STRINGS = {
+  noTab: 'could not open a suno.com tab',
+  noBridge: 'the suno.com tab did not answer (content script not injected? reload that tab)',
+  skipped: 'skipped: no bridge',
+  notLoggedIn: 'Sign in to suno.com first',
+  outDirPending: 'not implemented until output-dir lands',
+  outDirOpfs: 'OPFS (test mode)',
+  wavHostPending: 'filled in during a download',
+  noS3Origin: 'no S3 origin in host_permissions',
+  s3Denied: 'host permission not granted',
+};
+
+export const PROBES = ['suno-tab', 'token', 'billing', 'workspaces', 'output-dir', 's3-permission', 'wav-host'];
+
+/** `{__error, body}` rendered for a human: status plus a slice of the body, never the whole page. */
+const httpDetail = (res) => `HTTP ${res.__error} ${String(res.body ?? '').slice(0, 80)}`.trim();
+
+const message = (e) => (e && e.message) || String(e);
+
+/**
+ * Run D1–D7 in order, reporting each result as it lands so a slow probe cannot leave the panel
+ * blank. Deliberately does NOT close the client: the app keeps using the same bridge afterwards,
+ * and a Doctor that tore down the connection it just verified would be its own bug.
+ *
+ * @param {object} deps
+ * @param {object} deps.chrome              the extension API object (injected for testability)
+ * @param {import('./suno-client.mjs').SunoClient} deps.client
+ * @param {string} deps.outMode             app.html's `?out=` — only 'opfs' is implemented (§3.3)
+ * @param {(r: {id: string, ok: boolean|null, detail: string}) => void} [deps.onProbe]
+ * @param {Navigator} [deps.nav]
+ * @returns {Promise<{results: Array<{id: string, ok: boolean|null, detail: string}>, allOk: boolean}>}
+ *   `allOk` ignores probes that answered `null` — an unanswered question is not a failure.
+ */
+export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, nav = globalThis.navigator }) {
+  const results = [];
+  const emit = (id, ok, detail) => {
+    const r = { id, ok, detail };
+    results.push(r);
+    onProbe(r);
+    return r;
+  };
+
+  // D1 — the bridge. Everything from D2 to D4 rides on this one port, so when it is down the
+  // later probes are marked skipped rather than each opening their own tab: three more failed
+  // connects would tell the user nothing new and could open three more tabs behind their back.
+  let bridgeOk = false;
+  try {
+    await client.connect();
+    bridgeOk = true;
+    emit('suno-tab', true, `tab ${client.tabId}, bridge v${chrome.runtime.getManifest().version}`);
+  } catch (e) {
+    const detail = e && e.code === 'no-tab' ? STRINGS.noTab
+      : e && e.code === 'no-bridge' ? STRINGS.noBridge
+      : message(e);
+    emit('suno-tab', false, detail);
+  }
+
+  if (!bridgeOk) {
+    for (const id of ['token', 'billing', 'workspaces']) emit(id, false, STRINGS.skipped);
+  } else {
+    // D2 — a token exists. Length and a six-character prefix are enough to tell "Clerk answered"
+    // from "Clerk answered with something odd", and are not enough to use.
+    try {
+      const token = await client.token();
+      emit('token', true, `${token.length} chars, ${token.slice(0, 6)}…`);
+    } catch (e) {
+      emit('token', false, e && e.code === 'not-logged-in' ? STRINGS.notLoggedIn : message(e));
+    }
+
+    // D3 — billing, which is simultaneously the money read and the proof that a studio-api call
+    // issued from the ISOLATED world actually reaches the network.
+    try {
+      const bill = await client.api('/api/billing/info/');
+      if (bill && bill.__error !== undefined) {
+        emit('billing', false, httpDetail(bill));
+      } else {
+        const shape = billingShape(bill);
+        if (!shape.ok) emit('billing', false, shape.why);
+        else {
+          const u = shape.usage;
+          emit('billing', true,
+            // §0 principle 2: no legacy/force override exists in the extension, so the flag is
+            // hard-wired false and the route shown is the one the account's features imply.
+            `route=${decideWavRoute({ legacyFlag: false, features: shape.features })}, downloads `
+            + `${u.current_period_downloads_used}/${u.current_period_downloads_limit}`);
+        }
+      }
+    } catch (e) {
+      emit('billing', false, message(e));
+    }
+
+    // D4 — the workspace list, the first paged read the app makes. It fails differently from
+    // billing when a token is scoped oddly, which is why it is its own probe.
+    try {
+      const res = await client.api('/api/project/me?page=1&sort=created_at&show_trashed=false');
+      if (res && res.__error !== undefined) emit('workspaces', false, httpDetail(res));
+      else if (!res || !Array.isArray(res.projects)) emit('workspaces', false, `unexpected shape (projects=${typeof (res || {}).projects})`);
+      else emit('workspaces', true, `${res.projects.length} workspace(s) on page 1, total ${res.num_total_results}`);
+    } catch (e) {
+      emit('workspaces', false, message(e));
+    }
+  }
+
+  // D5 — somewhere to put the files. Only the OPFS branch is real today; the File System Access
+  // handle and its persisted permission are Task 3.2, and claiming a pass for something unbuilt
+  // would make the first live run fail at the last possible moment.
+  if (outMode === 'opfs') {
+    try {
+      await nav.storage.getDirectory();
+      emit('output-dir', true, STRINGS.outDirOpfs);
+    } catch (e) {
+      emit('output-dir', false, message(e));
+    }
+  } else {
+    emit('output-dir', false, STRINGS.outDirPending);
+  }
+
+  // D6 — the WAV host permission, read back from the manifest rather than hard-coded, both so this
+  // file names no URL (the zero-remote-code guard) and so renaming the host in the manifest cannot
+  // leave a probe checking an origin the extension no longer uses.
+  const s3Origin = (chrome.runtime.getManifest().host_permissions || []).find(o => o.includes('s3'));
+  if (!s3Origin) {
+    emit('s3-permission', false, STRINGS.noS3Origin);
+  } else {
+    try {
+      const granted = await chrome.permissions.contains({ origins: [s3Origin] });
+      emit('s3-permission', !!granted, granted ? s3Origin : `${s3Origin} — ${STRINGS.s3Denied}`);
+    } catch (e) {
+      emit('s3-permission', false, message(e));
+    }
+  }
+
+  // D7 — which host actually served the bytes (§6). Only a real download can answer it, so it
+  // reports `null`: shown as "–", and excluded from allOk.
+  emit('wav-host', null, STRINGS.wavHostPending);
+
+  const judged = results.filter(r => r.ok !== null);
+  return { results, allOk: judged.length > 0 && judged.every(r => r.ok === true) };
+}

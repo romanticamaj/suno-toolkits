@@ -10,6 +10,15 @@
     <main id="app">
       <h1>WAV Exporter for Suno</h1>
       <p id="version"></p>
+
+      <!-- Rows are built by main.mjs from doctor.mjs's PROBES so the two cannot drift; a probe
+           added there shows up here with no markup change. -->
+      <section id="doctor">
+        <h2>Doctor</h2>
+        <button id="doctor-run" type="button">Run doctor</button>
+        <table id="doctor-results"></table>
+        <p id="doctor-summary"></p>
+      </section>
     </main>
     <script type="module" src="src/app/main.mjs"></script>
   </body>
