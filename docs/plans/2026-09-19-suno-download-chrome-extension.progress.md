@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T11:36:07.850Z
+更新：2026-09-19T12:16:39.279Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -19,8 +19,8 @@
 | 3.4 | done | 1 | 288ada4 | opus ✓ / sonnet ✓ | 21 整合案例；並行 6 實測；abort 深查通過 |
 | 3.5 | done | 1 | 20b86ea | opus ✓ / sonnet ✓ | sample-synthetic；結果檔 key 順序雙向釘住 |
 | 4.1 | done | 1 | 6126ea0 | opus ✓ / sonnet ✓ | DESIGN.md 定案；截圖已由 orchestrator 目視 |
-| 4.2 | in-progress | 1 | | | |
-| 4.3 | todo | | | | |
+| 4.2 | done | 2 | 688149b, 2629447 | opus ✓ / sonnet ✓ | 第 2 輪修窄寬 grid 漏 prog；M-8 兩分頁互斥已自動化證明；停止延遲實測 4 min（引擎待修） |
+| 4.3 | in-progress | 1 | | | |
 | 5.1 | todo | | | | |
 | 5.2 | todo | | | | |
 | 5.3 | todo | | | | |
@@ -52,6 +52,7 @@
   5. 重點：D3。若 ✗ 且 detail 是 HTTP 0 Failed to fetch，代表真實 suno.com 的 CSP 擋了 ISOLATED world 的 fetch → 啟動 §3.2 後備（fetch 移到 cs-main）。請貼 detail 原文。
   不花 credits、不花 download allowance。
 
+- [ ] M-2（Task 4.2）：fsa 模式下未選資料夾 → Start disabled 並提示先選資料夾；選資料夾用 showDirectoryPicker 無法自動化，請在真 Chrome 點一次確認（不花 credits）。
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
 ## 已回填的待驗證事實
@@ -81,6 +82,7 @@
 - Task 3.4（引擎）：HandleOutputDir.writeStream() 一呼叫就建立 0-byte entry，abort 不會刪；引擎在每次下載失敗與 AbortSignal 中止時都要對進行中的檔 out.remove()，resume 時 {size:0} 會被 verifyWav 的 too small 判失敗而重下載（C7 仍成立）。output-dir.mjs:107-109 註解「leaves … or nothing」對新檔名不實，順手改字。
 - Task 5.1（或任何再碰 doctor.mjs 的 task）：新增 test/doctor.test.mjs 用注入的假 chrome/client/outputDir 釘住 D5 五種 detail（needsGesture、granted 目前無測試）與 D1 失敗後 D2–D4 的 skip。
 - Task 3.5 或 5.x：test/e2e/output-dir.e2e.mjs:31 的 .replaceAll('export ', '') 改成 .replace(/^export /gm, '')。
+- Task 5.2（引擎，**必修**）：(1) waitWavUrl 不看 abort signal，按停止最壞等 URL_WAIT_MS=4 分鐘（Opus 實測 240 s）；讓 waitWavUrl 接受 signal 並在 sleep/poll 迴圈檢查，或引擎用 Promise.race 對 signal；加測試「不切 mock 也要在 N 秒內 stopped」。(2) 每個 attempt 開頭 emit clip {attempts} 讓 UI 能誠實顯示 Downloading（目前只能 Queued）。(3) fatal 的配額不足把 {remaining, needed} 結構化放進 event，讓 UI 拿掉 QUOTA_RE。(4) 進度條目前以「已嘗試」計，0/3 成功仍近滿：改為雙色（ok 綠、failed 紅）或以成功計。
 - Task 5.2（引擎失敗語意）：engine.mjs 的 emit/note 同步呼叫 onChange；若 app 端 onChange 拋例外且發生在 download() 的 try 內，會被當成傳輸失敗並刪掉剛驗證完的檔。修法：引擎把 onChange 包 try/catch（記 log 事件），或明訂 onChange 不得拋。另：`version` deps 未使用（清掉或用於 job.client）；`transferTimeoutMs` 補進 JSDoc；`waitTimeoutMin` 0 會回落 20（UI 最小值設 1）。
 - Task 4.2：fetchWav 用真 fetch 時 abort 一定會 error body，但契約要寫明「abort 必須 error body」（引擎沒把 signal 傳給 pipeTo）。
 - 測試強化（可併入 5.2）：案例 8 斷言 billingReads === 4 以釘住 TRIPWIRE_AFTER 的成員資格（目前改成每檔都查不會紅）。
