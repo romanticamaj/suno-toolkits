@@ -186,3 +186,20 @@ test('build-extension --check rejects a locale missing an en key', () => {
   assert.equal(r.status, 1);
   assert.match(r.out, /extDesc/);
 });
+
+// U-29. The Web Store listing is rejected outright for a mis-sized asset, and the rejection
+// arrives days later by email — long after whoever generated the file has moved on. The sizes
+// are fixed by Chrome (screenshots 1280×800, small promo tile 440×280), so they are read back
+// out of the IHDR here rather than trusted to whatever produced them. Only the *sizes* are
+// pinned on purpose: the artwork is the site owner's to replace with a design of his own, and
+// dropping a new file over these must not turn the suite red.
+test('store: every listing screenshot is 1280x800, and at least one exists', () => {
+  const dir = 'extension/store/screenshots';
+  const shots = fs.readdirSync(dir).filter((n) => n.endsWith('.png'));
+  assert.ok(shots.length >= 1, `${dir} holds no screenshots`);
+  for (const n of shots) assert.deepEqual(pngSize(path.join(dir, n)), { w: 1280, h: 800 }, n);
+});
+
+test('store: the small promo tile is exactly 440x280', () => {
+  assert.deepEqual(pngSize('extension/store/promo-440x280.png'), { w: 440, h: 280 });
+});

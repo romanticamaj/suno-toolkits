@@ -175,9 +175,11 @@ function assertZipShape(entries) {
     if (segs.includes('.DS_Store')) fail.push(`zip: contains ${e} (.DS_Store)`);
     if (segs.includes('test') || segs.includes('node_modules')) fail.push(`zip: contains ${e}`);
     if (/\.test\.mjs$/.test(e)) fail.push(`zip: contains ${e} (test file)`);
-    // Icons are the only images that belong in the package; screenshots live under
-    // store/screenshots and are uploaded to the Web Store listing, not shipped.
-    if (/\.png$/i.test(e) && !e.startsWith('icons/') && !e.startsWith('store/screenshots/')) {
+    // Icons are the only images that belong in the package. Everything under store/ is
+    // listing material — the screenshots and the promo tile are uploaded to the Web Store
+    // by hand, never shipped to a user — so it is tolerated here rather than named as a
+    // stray; Task 6.3 drops the whole directory out of the archive.
+    if (/\.png$/i.test(e) && !e.startsWith('icons/') && !e.startsWith('store/')) {
       fail.push(`zip: stray PNG ${e} — extension images belong in icons/`);
     }
   }
