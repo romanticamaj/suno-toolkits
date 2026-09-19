@@ -50,7 +50,10 @@ test('locales: en and zh_TW define exactly the same message keys', () => {
 // exempt because host_permissions must name the two origins we fetch from, and cs-bridge.js
 // because the studio-api base URL has to live somewhere — see the next test, which pins that
 // exemption down to exactly one host so it cannot quietly become a CDN loophole.
-const URL_EXEMPT = new Set(['manifest.json', 'cs-bridge.js']);
+// src/app/suno-client.mjs is exempt for the same reason in the other direction: it has to name
+// the suno.com tab it looks for and opens. Those are navigation targets, never a script source,
+// and the test after the next one pins them to suno.com so this cannot become a loophole either.
+const URL_EXEMPT = new Set(['manifest.json', 'cs-bridge.js', 'suno-client.mjs']);
 
 test('extension sources contain no absolute URLs (no remote code, no CDN)', () => {
   const root = 'extension';
@@ -69,6 +72,12 @@ test('cs-bridge.js names exactly one remote host, and it is studio-api', () => {
   const src = fs.readFileSync('extension/cs-bridge.js', 'utf8');
   const hosts = [...new Set((src.match(/https?:\/\/[^'"\s`)]+/g) || []))];
   assert.deepEqual(hosts, ['https://studio-api-prod.suno.com']);
+});
+
+test('suno-client.mjs names only suno.com, and only as a tab to find or open', () => {
+  const src = fs.readFileSync('extension/src/app/suno-client.mjs', 'utf8');
+  const hosts = [...new Set((src.match(/https?:\/\/[^'"\s`)]+/g) || []))].sort();
+  assert.deepEqual(hosts, ['https://suno.com/*', 'https://suno.com/create']);
 });
 
 // §3.2. Two content scripts, one per world, on suno.com only. A third entry, a wider
