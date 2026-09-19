@@ -1,11 +1,11 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T00:00:00+08:00
+更新：2026-09-19T08:29:26.085Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
-| 0.1 | in-progress | 1 | | | |
-| 0.2 | todo | | | | |
+| 0.1 | done | 2 | 92c2571, 5cfac2f | opus ✓ / sonnet ✓ | 第 1 輪 sonnet 兩條 findings 裁決為計畫明定（§3.6 DOWNLOAD_POOL=6；介面 applyOnly([]) 回原陣列），第 2 輪僅揭露＋釘測試 |
+| 0.2 | in-progress | 1 | | | |
 | 0.3 | todo | | | | |
 | 1.1 | todo | | | | |
 | 1.2 | todo | | | | |
@@ -38,5 +38,9 @@
 - §3.2 CSP：
 - §3.3 FSA 持久權限提示：
 - D7 WAV host：
+
+## 帶入後續 task 的約束
+- Task 0.3：download.mjs 不得改接 DOWNLOAD_POOL（維持 8）；planFiles 傳 { maxFileChars: 240 - OUT_DIR.length - 5 } 並把 warnings 印成原文；--only "," → [] 仍須以 nothing matched --only 退出（呼叫 applyOnly 前自行守）；matchWorkspace 三種 error 還原成原 console.error + throw 文案。
+- Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
