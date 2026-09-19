@@ -1,0 +1,386 @@
+/**
+ * engine.mjs — one whole download run, from the billing read to `_download_result.json`.
+ *
+ * This is download.mjs's `run()` rebuilt for the extension, contract by contract (the C-numbers in
+ * the comments below are the ones in that file's header). It is the same sequence in the same
+ * order for the same reasons; what changed is that every edge of it is injected, so the whole
+ * thing runs under node:test against fakes:
+ *
+ *   client   — the only way out to Suno (§0 principle 3: the user's own signed-in session)
+ *   out      — the only place bytes land (§0 principle 3: the folder the user picked)
+ *   fetchWav — the transfer itself, `(url, {signal}) => {ok, status, body}`
+ *   sleep/now/random — the clock, so a 20-minute render wait is a 5 ms test
+ *
+ * State lives in the job, not in this module: every step is `reduce(job, event)` and `onChange` is
+ * handed the new value, which is what lets the app persist after each clip and offer a resume.
+ * Nothing is logged to a global sink either — a log line is an event like any other.
+ *
+ * 站長決策 §0 principle 2, made structural: `decideWavRoute` is called with `legacyFlag: false`
+ * and `quotaGuard` with `force: false`, both as literals. There is no option, no job field and no
+ * message that can flip either, so the counted-route bypass and the allowance bypass that the CLI
+ * exposes through flags simply do not exist here. The tripwire is therefore always armed.
+ */
+import {
+  DOWNLOAD_POOL, RENDER_POLL_MS, RENDER_WAIT_DEFAULT_MIN, TRANSFER_TIMEOUT_MS, TRIPWIRE_AFTER,
+  planFiles, applyOnly, collectPages, verifyWav,
+  billingShape, decideWavRoute, quotaGuard, tripwire,
+  pool, reduce, toResultFile,
+} from '../core/download-core.mjs';
+import { kickOff, waitWavUrl } from './wav-source.mjs';
+
+/**
+ * The extension cannot see the output folder's path, so it uses planFiles' own ceiling rather than
+ * the CLI's `240 - OUT_DIR.length - 5`. See the note in core/naming.mjs.
+ */
+const MAX_FILE_CHARS = 180;
+
+const MAX_ATTEMPTS = 3;
+const RETRY_BASE_MS = 3000;
+const LIST_MAX_PAGES = 60;
+/** A poll over minutes must survive a hiccup; only a listing that stays down is fatal. */
+const LIST_FAIL_LIMIT = 6;
+const RESULT_FILE = '_download_result.json';
+
+const msgOf = (e) => String((e && e.message) || e);
+
+/**
+ * @param {object} job                    from core/job.mjs `newJob`
+ * @param {object} deps
+ * @param {{apiRetry:Function}} deps.client
+ * @param {object} deps.out               an OutputDir
+ * @param {(url:string, init:object)=>Promise<{ok:boolean,status:number,body:any}>} deps.fetchWav
+ * @param {(ms:number)=>Promise<void>} deps.sleep
+ * @param {()=>number} deps.now
+ * @param {()=>number} [deps.random]
+ * @param {string} [deps.version]
+ * @param {AbortSignal} [deps.signal]     abort → phase 'stopped', finished clips keep their verdict
+ * @param {(msg:string, level:string)=>void} [deps.log]
+ * @param {{onChange?:(job:object)=>void}} [o]
+ * @returns {Promise<object>} the final job
+ */
+export async function run(job, deps, { onChange = () => {} } = {}) {
+  const {
+    client, out, fetchWav, sleep, now,
+    random = Math.random, version = null, signal = null, log: sink = null,
+    transferTimeoutMs = TRANSFER_TIMEOUT_MS,
+  } = deps;
+
+  let current = job;
+  const emit = (event) => {
+    current = reduce(current, { now: now(), ...event });
+    onChange(current);
+  };
+  const phase = (p) => emit({ type: 'phase', phase: p });
+  const note = (msg, level = 'info') => {
+    emit({ type: 'log', level, msg });
+    if (sink) sink(msg, level);
+  };
+  const aborted = () => !!(signal && signal.aborted);
+
+  const wsName = current.workspace ? current.workspace.name : null;
+  const projectId = current.workspace ? current.workspace.id : null;
+  // An empty tick list means "no filter" to applyOnly (core/select.mjs), and the UI is what must
+  // stop a zero-selection run — so it is normalised to null here rather than quietly widened later.
+  const only = current.options.onlyIds && current.options.onlyIds.length ? current.options.onlyIds : null;
+
+  let route = null;
+  let usageBefore = null;
+  let tripped = null;
+  const tripwireFired = new Set();
+  let doneCount = 0;
+
+  // ─────────────────────────────────────────────────────────── listing (C3)
+
+  const listClips = () => collectPages(
+    async (pg) => {
+      const j = await client.apiRetry(`/api/project/${projectId}?page=${pg}`);
+      // A failed page must THROW rather than end the listing: a short list reads as "that is all
+      // of them", and the run then reports success having fetched a fraction of the workspace.
+      if (!j || j.__error) {
+        throw new Error(`listing the workspace failed on page ${pg} (${j ? `HTTP ${j.__error}` : 'no response'})`
+          + ' — stopping rather than treating a partial list as the whole workspace');
+      }
+      return j;
+    },
+    {
+      itemsOf: (j) => (j.project_clips || []).map((pc) => pc.clip).filter(Boolean),
+      totalOf: (j) => j.clip_count,
+      maxPages: LIST_MAX_PAGES,
+    },
+  );
+
+  // ─────────────────────────────────────────────────────────── tripwire (C15)
+
+  const trip = (reason) => {
+    tripped = reason;
+    emit({ type: 'tripped', reason });
+    note(reason, 'error');
+  };
+
+  /**
+   * The Studio route is uncounted TODAY — a measurement, not a promise. Re-read the allowance once
+   * the first files have landed and stop the moment it moves, so the blast radius is the transfers
+   * already in flight instead of the whole period.
+   *
+   * The shape of the re-read is checked HERE, before core's `tripwire()` sees it: that function
+   * compares two numbers, so a `download_usage` that came back `{}` would yield NaN and NOT trip,
+   * and the batch would keep spending while nobody can tell whether it is being charged.
+   * Unreadable billing = stop, the same rule billingShape is built around. A failed READ is
+   * different: it is not evidence of charging, so it must not stop the batch either way.
+   */
+  const checkTripwire = async (n) => {
+    if (tripped || route !== 'studio' || !usageBefore) return;
+    if (!TRIPWIRE_AFTER.includes(n) || tripwireFired.has(n)) return;
+    tripwireFired.add(n);
+
+    let bill = null;
+    try {
+      bill = await client.apiRetry('/api/billing/info/');
+    } catch {
+      return;
+    }
+    const usageNow = bill && !bill.__error ? bill.download_usage : null;
+    if (!usageNow) return;
+    if (typeof usageNow.current_period_downloads_used !== 'number') {
+      trip('billing re-read is unreadable (download_usage.current_period_downloads_used is not a number)'
+        + ' — stopping rather than guessing whether downloads are being charged');
+      return;
+    }
+    const t = tripwire({ before: usageBefore, now: usageNow });
+    if (!t.tripped) return;
+    trip(`the Studio route is being COUNTED — ${t.spent} download(s) charged after ${n} file(s) `
+      + `(now ${usageNow.current_period_downloads_used}/${usageNow.current_period_downloads_limit}). `
+      + 'Stopping so the rest of the batch does not spend the period\'s allowance. '
+      + 'Pick just the takes you need and start again if you want to continue.');
+  };
+
+  // ─────────────────────────────────────────────────────────── one clip (C12/C13/C16)
+
+  /**
+   * The transfer's deadline. Without it a stalled connection holds a pool slot forever and the run
+   * simply never returns — no error, nothing to act on. The user's cancel is folded in here too,
+   * because that is the signal the transfer itself has to see.
+   */
+  const transferSignal = () => {
+    const timeout = AbortSignal.timeout(transferTimeoutMs);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  };
+
+  const download = async (p) => {
+    const wavName = `${p.file}.wav`;
+    let lastErr = null;
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      // Both bail-outs are re-checked per attempt, not once per clip: a worker parked in the retry
+      // backoff must not wake up and spend another download after the batch has been stopped.
+      if (tripped || aborted()) return;
+      try {
+        // C11/C12: a FRESH signed URL every attempt. Reusing the one from the failed attempt just
+        // fails again — it may well have expired, which is why the transfer failed in the first place.
+        const url = await waitWavUrl(client, route, p.id, { sleep, now, random });
+        const res = await fetchWav(url, { signal: transferSignal() });
+        if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 'no response'}`);
+        if (!res.body) throw new Error(`HTTP ${res.status} with an empty body`);
+        await res.body.pipeTo(await out.writeStream(wavName));
+
+        const st = await out.stat(wavName);
+        if (!st) throw new Error('the file did not land in the output folder');
+        // C13: size against duration catches a truncated transfer (which keeps a valid RIFF header
+        // and plays for a few seconds), and the embedded id catches the wrong take under this name.
+        const v = await verifyWav({
+          size: st.size, duration: p.duration, clipId: p.id,
+          readAt: (off, len) => out.readAt(wavName, off, len),
+        });
+        if (!v.ok) throw new Error(v.reason);
+
+        await out.writeText(`${p.file}.json`, JSON.stringify(p.clip, null, 2));   // C16
+        emit({ type: 'clip', id: p.id, patch: { status: 'ok', size: v.size, attempts: attempt, error: null } });
+        note(`${p.file} — ${v.size} bytes`);
+        doneCount += 1;
+        await checkTripwire(doneCount);
+        return;
+      } catch (e) {
+        lastErr = e;
+        // The real OutputDir creates the entry as soon as the stream is opened, so a failed or
+        // cancelled transfer leaves a 0-byte file behind unless it is cleaned up here. Leaving it
+        // would also be read as "already downloaded" on the next run — until verifyWav rejects it
+        // as too small, which is the belt to this braces.
+        try {
+          await out.remove(wavName);
+        } catch { /* already gone is the outcome we wanted */ }
+        if (aborted()) return;
+        if (attempt < MAX_ATTEMPTS) await sleep(RETRY_BASE_MS * attempt);
+      }
+    }
+    emit({ type: 'clip', id: p.id, patch: { status: 'failed', error: msgOf(lastErr), attempts: MAX_ATTEMPTS } });
+    note(`${p.file}: ${msgOf(lastErr)}`, 'error');
+  };
+
+  // ─────────────────────────────────────────────────────────── the run
+
+  /** @returns {Promise<boolean>} true when this was a dry run and nothing may be written at all */
+  const drive = async () => {
+    // C8 — which route, and how much allowance is left. Never guessed: a failed read used to leave
+    // accessible_features undefined, which looks exactly like "no Studio access" and silently
+    // picked the COUNTED route with the allowance guard disabled as well.
+    phase('billing');
+    const bill = await client.apiRetry('/api/billing/info/');
+    if (bill && bill.__error === 401) {
+      throw new Error('not signed in to suno.com — open suno.com, sign in, and start the run again');
+    }
+    const shape = billingShape(bill);
+    if (!shape.ok) {
+      throw new Error(`billing unreadable: ${shape.why} — cannot tell which WAV route is safe or how much `
+        + 'download allowance is left. Try again in a moment.');
+    }
+    route = decideWavRoute({ legacyFlag: false, features: shape.features });
+    usageBefore = shape.usage;
+    emit({ type: 'route', wavRoute: route, usageBefore, projectId });
+    note(`WAV route: ${route} · ${usageBefore.current_period_downloads_used}/`
+      + `${usageBefore.current_period_downloads_limit} downloads used this period`);
+
+    // C3
+    phase('listing');
+    let clips = await listClips();
+    note(`${clips.length} clip(s) listed`);
+
+    // C4
+    let selected = applyOnly(clips, only);
+    if (!selected.length) throw new Error('nothing matched selection');
+
+    // C5 — Suno's listing is eventually consistent and a clip can sit in `streaming` for minutes
+    // after its siblings finish. Polling here is what lets a run started right after a submit come
+    // back with everything instead of with whatever happened to be ready.
+    const pendingOf = (list) => list.filter((c) => c.status !== 'complete' && c.status !== 'error');
+    if (current.options.wait && !current.options.dryRun && pendingOf(selected).length) {
+      phase('waiting');
+      const minutes = Number(current.options.waitTimeoutMin) || RENDER_WAIT_DEFAULT_MIN;
+      const deadline = now() + minutes * 60 * 1000;
+      let consecutiveFailures = 0;
+      note(`${pendingOf(selected).length} clip(s) still rendering — waiting up to ${minutes} min`);
+      while (pendingOf(selected).length && now() < deadline && !aborted()) {
+        await sleep(RENDER_POLL_MS);
+        try {
+          clips = await listClips();
+          selected = applyOnly(clips, only);
+          consecutiveFailures = 0;
+          note(`${pendingOf(selected).length} clip(s) still rendering`);
+        } catch (e) {
+          if (++consecutiveFailures >= LIST_FAIL_LIMIT) {
+            throw new Error(`the workspace listing has failed ${LIST_FAIL_LIMIT} times in a row while `
+              + `waiting for renders — last error: ${msgOf(e)}`);
+          }
+          note(`listing hiccup (${consecutiveFailures}/${LIST_FAIL_LIMIT}), retrying: ${msgOf(e)}`, 'warn');
+        }
+      }
+      const stillPending = pendingOf(selected).length;
+      if (stillPending) note(`${stillPending} clip(s) are still not complete — they will be skipped`, 'warn');
+    }
+
+    // C6
+    phase('planning');
+    const { plan, warnings } = planFiles(selected, wsName, { maxFileChars: MAX_FILE_CHARS });
+    for (const w of warnings) note(w, 'warn');
+    emit({ type: 'plan', plan });
+
+    // C19 — a dry run has now produced the whole plan and must write nothing at all.
+    if (current.options.dryRun) {
+      phase('done');
+      return true;
+    }
+
+    // C7 — anything already on disk and verified is done. Sidecars are cheap: always rewrite, so a
+    // stale one from an older run cannot survive a resume.
+    phase('resuming');
+    const todo = [];
+    for (const p of plan) {
+      if (p.status !== 'complete') {
+        emit({ type: 'clip', id: p.id, patch: { status: 'failed', error: `status=${p.status}` } });
+        continue;
+      }
+      const wavName = `${p.file}.wav`;
+      let landed = null;
+      try {
+        landed = await out.stat(wavName);
+      } catch {
+        landed = null;
+      }
+      if (landed) {
+        let v = { ok: false };
+        try {
+          v = await verifyWav({
+            size: landed.size, duration: p.duration, clipId: p.id,
+            readAt: (off, len) => out.readAt(wavName, off, len),
+          });
+        } catch { /* an unreadable file is simply not a finished one */ }
+        if (v.ok) {
+          await out.writeText(`${p.file}.json`, JSON.stringify(p.clip, null, 2));
+          emit({ type: 'clip', id: p.id, patch: { status: 'skipped', size: v.size } });
+          continue;
+        }
+      }
+      todo.push(p);
+    }
+    if (!todo.length) {
+      note('nothing to download — everything selected is already on disk and verified');
+      return false;
+    }
+
+    // C9 — the legacy route is counted server-side, so a batch larger than what is left is refused.
+    // There is no override here on purpose (§0 principle 2).
+    phase('preparing');
+    const guard = quotaGuard({ todoCount: todo.length, usage: usageBefore, route, force: false });
+    if (!guard.ok) {
+      throw new Error(`${guard.remaining} download(s) left this period, ${todo.length} needed — `
+        + 'pick fewer takes, or wait for the period to roll over');
+    }
+
+    // C10 — studio has no separate convert call: asking for the download IS the trigger.
+    const convertErrors = await kickOff(client, route, todo.map((p) => p.id));
+    const ready = [];
+    for (const p of todo) {
+      const status = convertErrors[p.id];
+      if (status) {
+        emit({
+          type: 'clip',
+          id: p.id,
+          patch: { status: 'failed', convertError: status, error: `convert_wav HTTP ${status}` },
+        });
+        continue;
+      }
+      ready.push(p);
+    }
+    if (!ready.length) return false;
+
+    // C12
+    phase('downloading');
+    note(`downloading ${ready.length} file(s), ${DOWNLOAD_POOL} in flight`);
+    await pool(ready, DOWNLOAD_POOL, download);
+    return false;
+  };
+
+  let fatalErr = null;
+  let dryRun = false;
+  try {
+    dryRun = await drive();
+  } catch (e) {
+    fatalErr = e;
+  }
+  if (dryRun) return current;
+
+  // C17 — the closing summary. It is written on the way out of a failure too: the app reads the
+  // reason out of this file, and a run that died before the plan existed still has one to show.
+  if (!fatalErr) phase('finishing');
+  if (route) {
+    try {
+      const bill = await client.apiRetry('/api/billing/info/');
+      emit({ type: 'usageAfter', usage: bill && !bill.__error ? (bill.download_usage || null) : null });
+    } catch { /* the summary is nicer with it, but it is not worth failing the run over */ }
+  }
+  if (fatalErr) emit({ type: 'fatal', error: msgOf(fatalErr) });
+  try {
+    await out.writeText(RESULT_FILE, JSON.stringify(toResultFile(current), null, 2));
+  } catch { /* the folder may have gone away; the job in storage is still the record */ }
+  if (!fatalErr) phase(aborted() ? 'stopped' : 'done');
+  return current;
+}
