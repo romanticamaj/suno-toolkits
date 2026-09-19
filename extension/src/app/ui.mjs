@@ -10,10 +10,17 @@
  * document without a browser.
  *
  * Two further rules it keeps, both of them guarded by the E2E and the review checklist:
- *   - Every visible word comes from the injected `strings` table. No literal prose in this file.
+ *   - Every visible word comes from the injected locale table, read through the single binding
+ *     `S`. No literal prose in this file, and test/strings.test.mjs resolves every lookup below
+ *     against the table, so a typo in one is a failed test rather than a blank label on screen.
  *   - Every piece of runtime content goes in through `textContent`. Titles and workspace names
  *     come off the network, and a renderer that put them in with innerHTML would be an injection
  *     hole in a page that holds a Clerk session.
+ *
+ * `S` is a `let`, not a parameter: the language switch in the header rebinds it and repaints the
+ * page in place. That is why nothing in here captures a *string* for later — the deferred pieces
+ * of text (every note, every caught-error sentence) are stored as thunks that re-read `S` when
+ * they run, so a message already on screen changes language along with the rest of it.
  *
  * 站長決策 §0 principle 2: there is no control here that can flip the route to legacy or skip the
  * allowance guard. The route is *displayed*, computed with `legacyFlag: false` as a literal, the
@@ -42,7 +49,8 @@ const msgOf = (e) => String((e && e.message) || e);
 /**
  * @param {object} deps
  * @param {Document} deps.document
- * @param {object} deps.strings                 a locale table from ./strings.mjs
+ * @param {object} deps.strings                 the ./strings.mjs module: `pick`, `defaultLang`, `LANGS`
+ * @param {string} deps.uiLanguage              chrome.i18n.getUILanguage(), the first-run default
  * @param {import('./suno-client.mjs').SunoClient} deps.client
  * @param {string} deps.outMode                 app.html's `?out=`: 'opfs' or 'fsa'
  * @param {object} deps.outputDir               ./output-dir.mjs (injected so it can be faked)
@@ -55,16 +63,28 @@ const msgOf = (e) => String((e && e.message) || e);
  * @returns {{init: () => Promise<void>}}
  */
 export function createUi({
-  document, strings: S, client, outMode, outputDir, version, probes, runDoctor,
+  document, strings, uiLanguage, client, outMode, outputDir, version, probes, runDoctor,
   engine, store, runtime,
 }) {
+  /** The live locale table. Rebound by the language switch; see the note at the top of the file. */
+  let S = strings.en;
+
+  /** The three answers to "what should this look like". Dark is the default — see app.css. */
+  const THEMES = ['dark', 'light', 'system'];
+
   const $ = (sel) => document.querySelector(sel);
   const set = (el, text) => { if (el) el.textContent = text; };
   const show = (el, on) => { if (el) el.hidden = !on; };
 
   // ── the whole of the page's state.
   const state = {
+    lang: 'en',
+    theme: 'dark',
+    signedIn: false,
     workspaces: [],
+    // What is on the shelf right now, which the search box narrows. Kept so a language switch can
+    // re-render the list the user is actually looking at rather than resetting their search.
+    wsList: [],
     ws: null,
     clips: [],
     plan: [],
@@ -73,6 +93,15 @@ export function createUi({
     rows: new Map(),      // clip id → { tr, cb, dot, text }
     running: false,
     job: null,
+    // The finished run's report, kept for the same reason as wsList: a report already on screen
+    // has to change language too, and it cannot be recomputed from anything else.
+    outcome: null,
+    // The half-finished job from a previous session, if there is one worth offering back.
+    resume: null,
+    // The billing read, kept rather than only painted, so a repaint does not have to spend a
+    // second API call to put the same two numbers back on the screen.
+    route: null,
+    usage: null,
     controller: null,
     // The last verdict painted into each row, so a repaint touches only the cells that moved.
     // Repainting the whole table on every engine event makes a 60-clip list flicker for minutes.
@@ -86,8 +115,7 @@ export function createUi({
     set($('#version'), S.version(version));
     set($('#route .k'), S.routeLabel);
     set($('#allowance .k'), S.allowanceLabel);
-    set($('#route .v'), S.unknown);
-    set($('#allowance .v'), S.unknown);
+    paintBilling();
 
     set($('#signin h2'), S.signIn.title);
     set($('#signin .body'), S.signIn.body);
@@ -130,6 +158,87 @@ export function createUi({
 
     set($('#doctor summary'), S.doctor.title);
     set($('#doctor-run'), S.doctor.run);
+
+    // The bar has no visible label of its own — the phase pill beside it names what is happening,
+    // and a screen reader gets the same fact from here rather than from a percentage with no noun.
+    $('#prog-bar').setAttribute('aria-label', S.run.progressLabel);
+
+    paintPrefs();
+    paintConsent();
+    paintDoctorSteps();
+  }
+
+  /**
+   * Language and theme, as two native <select>s. Native because the control is keyboard- and
+   * screen-reader-complete for free; a hand-built segmented button would be a second focus idiom
+   * on a page whose entire focus treatment is one accent ring.
+   */
+  function paintPrefs() {
+    fillSelect($('#lang'), strings.LANGS, (l) => S.lang[l], state.lang, S.lang.label);
+    fillSelect($('#theme'), THEMES, (t) => S.theme[t], state.theme, S.theme.label);
+  }
+
+  function fillSelect(el, values, labelOf, current, ariaLabel) {
+    el.replaceChildren();
+    for (const v of values) {
+      const option = document.createElement('option');
+      option.value = v;
+      option.textContent = labelOf(v);
+      el.append(option);
+    }
+    el.value = current;
+    el.setAttribute('aria-label', ariaLabel);
+  }
+
+  /**
+   * 站長決策 §0 principle 3, in four sentences: what is read, that a tab is opened, what is
+   * written where, and that nothing leaves for anywhere but Suno. The markup carries four empty
+   * <li>s so this cannot silently show three — a promise that lost a line is still a promise.
+   */
+  function paintConsent() {
+    set($('#consent-title'), S.consent.title);
+    const points = [S.consent.p1, S.consent.p2, S.consent.p3, S.consent.p4];
+    const items = [...$('#consent-points').children];
+    for (const [i, li] of items.entries()) set(li, points[i] || '');
+    set($('#consent-ok'), S.consent.ok);
+  }
+
+  /** The document's own two pieces of text, which no element on the page shows. */
+  function applyLang() {
+    S = strings.pick(state.lang);
+    document.documentElement.lang = S.htmlLang;
+    document.title = S.appName;
+  }
+
+  /** app.css reads this attribute; 'system' is the only value that defers to the OS. */
+  function applyTheme() {
+    document.documentElement.dataset.theme = state.theme;
+  }
+
+  /**
+   * A language switch has to repaint what is ALREADY on screen, not merely what is drawn next.
+   * Everything below is rebuilt from state rather than from the DOM — which is the reason the
+   * state object carries `wsList`, `outcome`, `route` and `usage` at all: a label the renderer
+   * cannot rebuild is a label that stays in the old language until the user reloads, and a page
+   * that is half-translated is worse than one that is not translated.
+   */
+  function repaintAll() {
+    applyLang();
+    paintLabels();
+    paintSession(state.signedIn);
+    paintBilling();
+    repaintNotes();
+    renderWorkspaces(state.wsList);
+    renderClips();
+    syncPicks();
+    paintResume();
+    if (state.job) {
+      // renderClips built fresh cells, so every verdict has to be written again.
+      state.painted.clear();
+      paintJob(state.job);
+    }
+    if (state.outcome) paintOutcome(state.outcome.job, state.outcome.dryRun);
+    paintOutput();
   }
 
   // ───────────────────────────────────────────────────────────────── the status line
@@ -152,35 +261,63 @@ export function createUi({
     try {
       bill = await client.apiRetry('/api/billing/info/');
     } catch (e) {
-      set($('#allowance .v'), S.unknown);
-      return note($('#ws-note'), S.billingUnreadable(msgOf(e)));
+      state.usage = null;
+      paintBilling();
+      return note($('#ws-note'), () => S.billingUnreadable(msgOf(e)));
     }
     const shape = billingShape(bill);
     if (!shape.ok) {
-      set($('#allowance .v'), S.unknown);
-      return note($('#ws-note'), S.billingUnreadable(shape.why));
+      state.usage = null;
+      paintBilling();
+      return note($('#ws-note'), () => S.billingUnreadable(shape.why));
     }
-    const route = decideWavRoute({ legacyFlag: false, features: shape.features });
-    set($('#route .v'), S.route[route] || route);
+    state.route = decideWavRoute({ legacyFlag: false, features: shape.features });
+    state.usage = {
+      used: shape.usage.current_period_downloads_used,
+      limit: shape.usage.current_period_downloads_limit,
+    };
+    paintBilling();
 
-    const used = shape.usage.current_period_downloads_used;
-    const limit = shape.usage.current_period_downloads_limit;
-    set($('#allowance .v'), S.allowance(used, limit));
     // The one bit of non-interactive motion on the page: the meter fills from empty, once.
     const fill = $('#allowance .meter-fill');
-    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+    const pct = state.usage.limit > 0
+      ? Math.min(100, Math.round((state.usage.used / state.usage.limit) * 100)) : 0;
     requestAnimationFrame(() => { fill.style.width = `${pct}%`; });
   }
 
+  /**
+   * Route and allowance from whatever the last billing read produced. The meter is HIDDEN until
+   * there is a reading: an empty track next to "—" looks like an account with nothing spent on
+   * it, which is a different and much more reassuring claim than "we could not ask".
+   */
+  function paintBilling() {
+    set($('#route .v'), state.route ? (S.route[state.route] || state.route) : S.unknown);
+    set($('#allowance .v'), state.usage ? S.allowance(state.usage.used, state.usage.limit) : S.unknown);
+    show($('#allowance .meter'), !!state.usage);
+  }
+
+  /**
+   * A note is a line of text that may or may not be there. It is stored as a THUNK, not as the
+   * string it produced: the language switch has to repaint a sentence that is already on screen,
+   * including one built from a caught error ("Could not list the clips: HTTP 401"), and the only
+   * way to do that without a second translation layer is to re-run the closure that made it.
+   * Keyed by element, so the newest note for a line replaces the last.
+   */
+  const noteFns = new Map();
   const note = (el, text) => {
-    set(el, text || '');
-    show(el, !!text);
+    if (!el) return;
+    const fn = typeof text === 'function' ? text : () => text;
+    noteFns.set(el, fn);
+    const t = fn();
+    set(el, t || '');
+    show(el, !!t);
   };
+  const repaintNotes = () => { for (const [el, fn] of noteFns) note(el, fn); };
 
   // ───────────────────────────────────────────────────────────────── workspaces
 
   async function loadWorkspaces() {
-    note($('#ws-note'), S.workspaces.loading);
+    note($('#ws-note'), () => S.workspaces.loading);
     let all;
     try {
       all = await collectPages(
@@ -188,10 +325,10 @@ export function createUi({
         { itemsOf: (j) => j.projects || [], totalOf: (j) => j.num_total_results, maxPages: WS_MAX_PAGES },
       );
     } catch (e) {
-      return note($('#ws-note'), S.workspaces.failed(msgOf(e)));
+      return note($('#ws-note'), () => S.workspaces.failed(msgOf(e)));
     }
     state.workspaces = all;
-    note($('#ws-note'), all.length ? '' : S.workspaces.empty);
+    note($('#ws-note'), () => (all.length ? '' : S.workspaces.empty));
     renderWorkspaces(all);
   }
 
@@ -202,6 +339,7 @@ export function createUi({
    * noise that teaches the user to ignore the one place it means something.
    */
   function renderWorkspaces(list) {
+    state.wsList = list;
     const counts = new Map();
     for (const w of state.workspaces) counts.set(w.name, (counts.get(w.name) || 0) + 1);
 
@@ -211,6 +349,9 @@ export function createUi({
       const li = document.createElement('li');
       li.dataset.id = w.id;
       li.tabIndex = 0;
+      // The CSS already dims and de-points the shelf during a run; this is the same fact said to
+      // a screen reader, which cannot see either of those.
+      li.setAttribute('aria-disabled', String(state.running));
       if (state.ws && state.ws.id === w.id) li.classList.add('selected');
 
       const name = document.createElement('span');
@@ -259,7 +400,7 @@ export function createUi({
     if (state.running) return;
     const query = q.trim();
     if (!query) {
-      note($('#ws-note'), state.workspaces.length ? '' : S.workspaces.empty);
+      note($('#ws-note'), () => (state.workspaces.length ? '' : S.workspaces.empty));
       return renderWorkspaces(state.workspaces);
     }
     const res = matchWorkspace(state.workspaces, query);
@@ -272,7 +413,7 @@ export function createUi({
     }
     // 'duplicate' and 'ambiguous' both mean "you must narrow this yourself"; 'none' has nothing
     // to show, and saying so beats an empty list that looks like it is still loading.
-    note($('#ws-note'), res.candidates.length ? '' : S.workspaces.none);
+    note($('#ws-note'), () => (res.candidates.length ? '' : S.workspaces.none));
     renderWorkspaces(res.candidates);
   }
 
@@ -292,8 +433,10 @@ export function createUi({
     state.picked = new Set();
     state.rows.clear();
     $('#clip-rows').replaceChildren();
-    note($('#clips-note'), S.clips.loading);
-    note($('#warnings'), '');
+    note($('#clips-note'), () => S.clips.loading);
+    // Emptied as a LIST, not as a line of text: `note` would leave the <ul> in noteFns, and the
+    // next repaint would blank out warnings renderWarnings had since put back into it.
+    $('#warnings').replaceChildren();
     show($('#warnings'), false);
     syncPicks();
 
@@ -316,7 +459,7 @@ export function createUi({
         },
       );
     } catch (e) {
-      return note($('#clips-note'), S.clips.failed(msgOf(e)));
+      return note($('#clips-note'), () => S.clips.failed(msgOf(e)));
     }
     // The user may have clicked another workspace while this was in flight.
     if (!state.ws || state.ws.id !== w.id) return;
@@ -325,7 +468,7 @@ export function createUi({
     const { plan, warnings } = planFiles(clips, w.name, { maxFileChars: MAX_FILE_CHARS });
     state.plan = plan;
     renderWarnings(warnings);
-    note($('#clips-note'), clips.length ? '' : S.clips.empty);
+    note($('#clips-note'), () => (clips.length ? '' : S.clips.empty));
     renderClips();
     pickComplete();
   }
@@ -547,6 +690,8 @@ export function createUi({
     for (const row of state.rows.values()) row.cb.disabled = on;
     show($('#stop'), on);
     $('#stop').disabled = false;
+    for (const li of $('#workspaces').querySelectorAll('li')) li.setAttribute('aria-disabled', String(on));
+    paintResume();
     syncActions();
   }
 
@@ -631,7 +776,9 @@ export function createUi({
       if (c.status !== 'pending') settled += 1;
       if (c.size) bytes += c.size;
     }
-    $('#prog-fill').style.width = `${s.selected ? Math.round((settled / s.selected) * 100) : 0}%`;
+    const pct = s.selected ? Math.round((settled / s.selected) * 100) : 0;
+    $('#prog-fill').style.width = `${pct}%`;
+    $('#prog-bar').setAttribute('aria-valuenow', String(pct));
 
     set($('#stat-bytes .v'), S.run.bytes(bytes));
     set($('#stat-route .v'), job.wavRoute ? (S.route[job.wavRoute] || job.wavRoute) : S.unknown);
@@ -663,6 +810,7 @@ export function createUi({
   }
 
   function paintOutcome(job, dryRun) {
+    state.outcome = { job, dryRun };
     const s = summary(job);
     const quota = job.fatal ? QUOTA_RE.exec(job.fatal) : null;
 
@@ -673,9 +821,9 @@ export function createUi({
     else line = S.run.doneSummary(s.ok, s.selected, s.skipped);
     set($('#outcome-line'), line);
 
-    note($('#outcome-tripped'), job.tripped ? S.run.trippedSummary(job.tripped) : '');
+    note($('#outcome-tripped'), () => (job.tripped ? S.run.trippedSummary(job.tripped) : ''));
     // A dry run writes nothing at all (engine C19), so there is no result file to point at.
-    note($('#outcome-file'), dryRun ? '' : S.run.resultFile(job.outDirName || ''));
+    note($('#outcome-file'), () => (dryRun ? '' : S.run.resultFile(job.outDirName || '')));
 
     const fails = $('#outcome-fails');
     fails.replaceChildren();
@@ -691,7 +839,7 @@ export function createUi({
     // The list of filenames says nothing on its own about whether these are the takes that were
     // saved or the ones that were not, so it gets a heading — and only when it has entries.
     const anyFails = fails.childElementCount > 0;
-    note($('#outcome-fails-title'), anyFails ? S.run.failuresTitle : '');
+    note($('#outcome-fails-title'), () => (anyFails ? S.run.failuresTitle : ''));
     show(fails, anyFails);
 
     // §0 principle 2: running out of allowance is told as a number and a way to the account page.
@@ -745,7 +893,7 @@ export function createUi({
       } catch {
         mine = false;
       }
-      if (!mine) return note($('#run-note'), S.run.busy);
+      if (!mine) return note($('#run-note'), () => S.run.busy);
     }
 
     state.painted.clear();
@@ -792,16 +940,27 @@ export function createUi({
 
   // ───────────────────────────────────────────────────────────────── doctor
 
+  // Hoisted out of wireDoctor so a language switch can relabel the rows without re-running the
+  // probes: `paintDoctorSteps` is called from paintLabels, which runs on every repaint.
+  const doctorRows = new Map();
+
+  function paintDoctorSteps() {
+    for (const [i, id] of probes.entries()) {
+      const row = doctorRows.get(id);
+      if (row) set(row.step, S.doctor.step(i + 1));
+    }
+  }
+
   function wireDoctor() {
     const table = $('#doctor-results');
     const summary = $('#doctor-summary');
     const button = $('#doctor-run');
 
-    const rows = new Map();
-    for (const [i, id] of probes.entries()) {
+    const rows = doctorRows;
+    for (const id of probes) {
       const tr = document.createElement('tr');
       tr.dataset.probe = id;
-      const cells = [`D${i + 1}`, '', ''].map((text, col) => {
+      const cells = ['', '', ''].map((text, col) => {
         const td = document.createElement('td');
         td.textContent = text;
         if (col === 1) td.className = 'status';
@@ -809,9 +968,10 @@ export function createUi({
         tr.append(td);
         return td;
       });
-      rows.set(id, { status: cells[1], detail: cells[2] });
+      rows.set(id, { step: cells[0], status: cells[1], detail: cells[2] });
       table.append(tr);
     }
+    paintDoctorSteps();
 
     // '–' for a probe that answered null: not checked is not the same as passing. Details go in as
     // textContent — some of it is a slice of a server response body, and a diagnostic that rendered
@@ -825,32 +985,183 @@ export function createUi({
 
     button.addEventListener('click', async () => {
       button.disabled = true;
-      set(summary, '');
+      note(summary, '');
       for (const row of rows.values()) {
         row.status.textContent = '';
         row.detail.textContent = '';
       }
       try {
-        const { allOk } = await runDoctor({ onProbe: render });
-        set(summary, S.doctor.summary(allOk));
+        // The probe details are prose about the user's own machine, so they are produced in the
+        // language the page is in. The values inside them are not translated — see doctor.mjs.
+        const { allOk } = await runDoctor({ onProbe: render, strings: S });
+        note(summary, () => S.doctor.summary(allOk));
       } catch (e) {
         // runDoctor catches per probe, so reaching here means the panel itself broke.
-        set(summary, S.doctor.crashed(msgOf(e)));
+        note(summary, () => S.doctor.crashed(msgOf(e)));
       } finally {
         button.disabled = false;
       }
     });
   }
 
+  // ───────────────────────────────────────────────────────────────── resume
+
+  /**
+   * The offer to pick up what a closed tab or a crash left behind.
+   *
+   * What makes a job worth offering is the COUNT, not the phase. `done` is the one phase that
+   * settles it — the run reached the end of its own list — and everything else (stopped, failed,
+   * or still `downloading` because the tab went away mid-run) is offered when takes are missing.
+   * `summary().ok` already counts the ones that were skipped because they were on disk, so
+   * `ok < selected` reads exactly as "something the user asked for is still not saved".
+   *
+   * A job that is already whole is cleared rather than shown: a banner offering to resume a
+   * finished run is a banner that teaches the user to dismiss banners.
+   */
+  async function loadResume() {
+    let job = null;
+    try {
+      job = await store.loadJob();
+    } catch {
+      job = null;
+    }
+    const s = job ? summary(job) : null;
+    state.resume = job && job.workspace && s.selected > 0 && s.ok < s.selected && job.phase !== 'done'
+      ? job : null;
+    paintResume();
+  }
+
+  function paintResume() {
+    const job = state.resume;
+    // Never during a run: it would be offering to start a second one over the same folder.
+    show($('#resume'), !!job && !state.running);
+    if (!job) return;
+
+    const s = summary(job);
+    set($('#resume-line'), S.resume.line(job.workspace.name || S.unknown, s.ok, s.selected));
+    set($('#resume-go'), S.resume.go);
+    set($('#resume-drop'), S.resume.drop);
+
+    // A folder permission does not necessarily survive the restart that made this resume
+    // necessary (§3.3), and requestPermission() only works inside a user gesture — so the grant
+    // gets its own button and Resume stays out of reach until it has been answered. Resuming into
+    // a folder the page cannot write to would fail on the first take, after the user had already
+    // decided the export was under way.
+    const needsGrant = outMode !== 'opfs' && !state.out;
+    show($('#resume-regrant'), needsGrant);
+    if (needsGrant) set($('#resume-regrant'), S.resume.regrant(job.outDirName || S.unknown));
+    $('#resume-go').disabled = needsGrant;
+  }
+
+  /**
+   * Resume is the same workspace and the same takes as a NEW job, not a continuation of the
+   * stored one. The workspace has to be re-listed either way (a take may have finished rendering,
+   * or been deleted, since), and engine C7 makes every download idempotent — a file already on
+   * disk and verified is skipped, not fetched again. So "run this selection again and let the
+   * engine work out what is missing" is both the simplest resume and a free one: nothing already
+   * saved costs a second download.
+   */
+  async function resumeRun() {
+    const job = state.resume;
+    if (!job || state.running) return;
+    state.resume = null;
+    paintResume();
+
+    // The stored job holds only an id and a name. Preferring the live row matters because the
+    // shelf's own object is what selectWorkspace highlights and what loadClips pages through.
+    const ws = state.workspaces.find((w) => w.id === job.workspace.id) || job.workspace;
+    await selectWorkspace(ws);
+
+    // loadClips ends on the default selection (everything finished); the resume's selection is
+    // what the interrupted run was told to do, minus anything that has since left the workspace.
+    const wanted = new Set(job.order);
+    state.picked = new Set(state.plan.filter((pl) => wanted.has(pl.id)).map((pl) => pl.id));
+    syncPicks();
+    await startRun({ dryRun: false });
+  }
+
+  function wireResume() {
+    $('#resume-go').addEventListener('click', () => { resumeRun(); });
+    $('#resume-drop').addEventListener('click', async () => {
+      state.resume = null;
+      paintResume();
+      try {
+        await store.clearJob();
+      } catch { /* the row is already out of the UI; a failed remove is not worth a message */ }
+    });
+    $('#resume-regrant').addEventListener('click', async () => {
+      try {
+        await outputDir.regrantFsaDir();
+      } catch { /* paintOutput below reports whatever state the folder is actually in */ }
+      await paintOutput();
+      paintResume();
+    });
+  }
+
+  // ─────────────────────────────────────────────────────── preferences and the first open
+
+  /**
+   * Language and theme come out of storage; when they are not there yet, the language follows the
+   * browser and the theme is dark outright. Values are checked against the lists rather than
+   * trusted: a hand-edited storage row must not be able to put the page into a locale that does
+   * not exist, or a `data-theme` no stylesheet answers.
+   */
+  async function loadPrefs() {
+    let prefs = {};
+    try {
+      prefs = (await store.loadUi()) || {};
+    } catch { /* first run, or storage is unreadable: the defaults below are the whole fallback */ }
+    state.lang = strings.LANGS.includes(prefs.lang) ? prefs.lang : strings.defaultLang(uiLanguage);
+    state.theme = THEMES.includes(prefs.theme) ? prefs.theme : 'dark';
+    return prefs;
+  }
+
+  /** A preference that fails to save is not worth taking the page down for. */
+  function persistUi(patch) {
+    try {
+      Promise.resolve(store.saveUi(patch)).catch(() => {});
+    } catch { /* see above */ }
+  }
+
+  function wirePrefs() {
+    $('#lang').addEventListener('change', (e) => {
+      state.lang = e.target.value;
+      repaintAll();
+      persistUi({ lang: state.lang });
+    });
+    $('#theme').addEventListener('change', (e) => {
+      state.theme = e.target.value;
+      applyTheme();
+      persistUi({ theme: state.theme });
+    });
+  }
+
+  /**
+   * 站長決策 §0 principle 3. Shown once, before the page can be used — a modal <dialog> makes the
+   * rest of the document inert, so "you cannot start an export before reading this" needs no
+   * JavaScript of its own. The timestamp is written when the button is pressed and nothing reads
+   * it but this check: what matters is that the explanation was shown and answered, not when.
+   */
+  function showConsent() {
+    const dialog = $('#consent');
+    $('#consent-ok').addEventListener('click', () => {
+      dialog.close();
+      persistUi({ consentAt: runtime.now() });
+    }, { once: true });
+    dialog.showModal();
+  }
+
   // ───────────────────────────────────────────────────────────────── boot
 
   function showSignIn(why) {
+    state.signedIn = false;
+    state.route = null;
+    state.usage = null;
     paintSession(false);
     show($('#signin'), true);
     show($('#browser'), false);
-    set($('#route .v'), S.unknown);
-    set($('#allowance .v'), S.unknown);
-    note($('#signin .detail'), why ? S.signIn.detail(why) : '');
+    paintBilling();
+    note($('#signin .detail'), () => (why ? S.signIn.detail(why) : ''));
   }
 
   async function boot() {
@@ -860,22 +1171,33 @@ export function createUi({
     } catch (e) {
       return showSignIn(msgOf(e));
     }
+    state.signedIn = true;
     paintSession(true);
     show($('#signin'), false);
     show($('#browser'), true);
-    note($('#clips-note'), S.clips.pick);
+    note($('#clips-note'), () => S.clips.pick);
     syncPicks();
     await paintOutput();
     await loadBilling();
     await loadWorkspaces();
+    // Last, deliberately: the offer needs the workspace shelf to have landed, because resuming
+    // selects a row on it — and it needs paintOutput to have decided whether the saved folder is
+    // still writable, which is what the re-authorize button in the banner depends on.
+    await loadResume();
   }
 
   return {
     async init() {
+      const prefs = await loadPrefs();
+      applyLang();
+      applyTheme();
+      // Before paintLabels: it relabels the Doctor rows, and they have to exist by then.
+      wireDoctor();
       paintLabels();
       paintSession(false);
-      wireDoctor();
       wireOutput();
+      wirePrefs();
+      wireResume();
       // The only URL in the app half of the extension lives in suno-client.mjs, which is why this
       // goes through the client rather than naming suno.com here (the zero-URL guard, U-20).
       $('#open-suno').addEventListener('click', () => { client.openSunoTab(); });
@@ -893,6 +1215,9 @@ export function createUi({
       });
       // The account page is suno.com, and only suno-client.mjs may name that URL (U-20).
       $('#quota-open').addEventListener('click', () => { client.openSunoTab(); });
+      // Not awaited: the dialog is modal, so the page behind it is inert either way, and making
+      // boot() wait for a click would leave the user reading the explanation over an empty page.
+      if (!prefs.consentAt) showConsent();
       await boot();
     },
   };

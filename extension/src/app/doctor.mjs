@@ -19,24 +19,11 @@
  */
 import { billingShape, decideWavRoute } from '../core/billing.mjs';
 import { opfsDir, restoreFsaDir } from './output-dir.mjs';
-
-/**
- * Every user-facing string in one place. Task 4.3 moves these into _locales and replaces the
- * object with chrome.i18n lookups; until then English only, so that move is a one-file change.
- */
-export const STRINGS = {
-  noTab: 'could not open a suno.com tab',
-  noBridge: 'the suno.com tab did not answer (content script not injected? reload that tab)',
-  skipped: 'skipped: no bridge',
-  notLoggedIn: 'Sign in to suno.com first',
-  outDirOpfs: 'OPFS (test mode)',
-  outDirNone: 'no folder chosen yet',
-  outDirRegrant: 'permission needs re-grant (click "Re-authorize")',
-  outDirGranted: 'granted',
-  wavHostPending: 'filled in during a download',
-  noS3Origin: 'no S3 origin in host_permissions',
-  s3Denied: 'host permission not granted',
-};
+// The probe details are user-facing sentences, so they live in the locale table with every other
+// visible word. English is the DEFAULT rather than the only option: runDoctor is called straight
+// from a test in one place and from the UI (which passes the language the user picked) in another,
+// and neither should have to know about the other's locale handling.
+import { en } from './strings.mjs';
 
 export const PROBES = ['suno-tab', 'token', 'billing', 'workspaces', 'output-dir', 's3-permission', 'wav-host'];
 
@@ -55,12 +42,15 @@ const message = (e) => (e && e.message) || String(e);
  * @param {import('./suno-client.mjs').SunoClient} deps.client
  * @param {string} deps.outMode             app.html's `?out=`: 'opfs' or the FSA folder (§3.3)
  * @param {(r: {id: string, ok: boolean|null, detail: string}) => void} [deps.onProbe]
+ * @param {object} [deps.strings]          a locale table from ./strings.mjs; defaults to English.
+ *   Only the sentences are translated — `HTTP 401`, `route=studio` and the S3 origin stay in the
+ *   machine's own words, because those are what gets pasted into a bug report.
  * @param {{opfsDir: Function, restoreFsaDir: Function}} [deps.outputDir] injected like everything
  *   else here, so D5 can be exercised without a real directory handle
  * @returns {Promise<{results: Array<{id: string, ok: boolean|null, detail: string}>, allOk: boolean}>}
  *   `allOk` ignores probes that answered `null` — an unanswered question is not a failure.
  */
-export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, outputDir = { opfsDir, restoreFsaDir } }) {
+export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, strings: S = en, outputDir = { opfsDir, restoreFsaDir } }) {
   const results = [];
   const emit = (id, ok, detail) => {
     const r = { id, ok, detail };
@@ -78,14 +68,14 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, o
     bridgeOk = true;
     emit('suno-tab', true, `tab ${client.tabId}, bridge v${chrome.runtime.getManifest().version}`);
   } catch (e) {
-    const detail = e && e.code === 'no-tab' ? STRINGS.noTab
-      : e && e.code === 'no-bridge' ? STRINGS.noBridge
+    const detail = e && e.code === 'no-tab' ? S.doctor.detail.noTab
+      : e && e.code === 'no-bridge' ? S.doctor.detail.noBridge
       : message(e);
     emit('suno-tab', false, detail);
   }
 
   if (!bridgeOk) {
-    for (const id of ['token', 'billing', 'workspaces']) emit(id, false, STRINGS.skipped);
+    for (const id of ['token', 'billing', 'workspaces']) emit(id, false, S.doctor.detail.skipped);
   } else {
     // D2 — a token exists. Length and a six-character prefix are enough to tell "Clerk answered"
     // from "Clerk answered with something odd", and are not enough to use.
@@ -93,7 +83,7 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, o
       const token = await client.token();
       emit('token', true, `${token.length} chars, ${token.slice(0, 6)}…`);
     } catch (e) {
-      emit('token', false, e && e.code === 'not-logged-in' ? STRINGS.notLoggedIn : message(e));
+      emit('token', false, e && e.code === 'not-logged-in' ? S.doctor.detail.notLoggedIn : message(e));
     }
 
     // D3 — billing, which is simultaneously the money read and the proof that a studio-api call
@@ -139,12 +129,12 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, o
   try {
     if (outMode === 'opfs') {
       await outputDir.opfsDir();
-      emit('output-dir', true, STRINGS.outDirOpfs);
+      emit('output-dir', true, S.doctor.detail.outDirOpfs);
     } else {
       const dir = await outputDir.restoreFsaDir();
-      if (!dir) emit('output-dir', false, STRINGS.outDirNone);
-      else if (dir.needsGesture) emit('output-dir', false, `${dir.name}: ${STRINGS.outDirRegrant}`);
-      else emit('output-dir', true, `${dir.name} (${STRINGS.outDirGranted})`);
+      if (!dir) emit('output-dir', false, S.doctor.detail.outDirNone);
+      else if (dir.needsGesture) emit('output-dir', false, `${dir.name}: ${S.doctor.detail.outDirRegrant}`);
+      else emit('output-dir', true, `${dir.name} (${S.doctor.detail.outDirGranted})`);
     }
   } catch (e) {
     emit('output-dir', false, message(e));
@@ -155,11 +145,11 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, o
   // leave a probe checking an origin the extension no longer uses.
   const s3Origin = (chrome.runtime.getManifest().host_permissions || []).find(o => o.includes('s3'));
   if (!s3Origin) {
-    emit('s3-permission', false, STRINGS.noS3Origin);
+    emit('s3-permission', false, S.doctor.detail.noS3Origin);
   } else {
     try {
       const granted = await chrome.permissions.contains({ origins: [s3Origin] });
-      emit('s3-permission', !!granted, granted ? s3Origin : `${s3Origin} — ${STRINGS.s3Denied}`);
+      emit('s3-permission', !!granted, granted ? s3Origin : `${s3Origin} — ${S.doctor.detail.s3Denied}`);
     } catch (e) {
       emit('s3-permission', false, message(e));
     }
@@ -167,7 +157,7 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, o
 
   // D7 — which host actually served the bytes (§6). Only a real download can answer it, so it
   // reports `null`: shown as "–", and excluded from allOk.
-  emit('wav-host', null, STRINGS.wavHostPending);
+  emit('wav-host', null, S.doctor.detail.wavHostPending);
 
   const judged = results.filter(r => r.ok !== null);
   return { results, allOk: judged.length > 0 && judged.every(r => r.ok === true) };

@@ -1,5 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<!-- data-theme is set here rather than only by the script so the first paint is already the
+     designed one: reading the stored preference is async, and a page that starts light and
+     turns dark a frame later is the flash every dark-first app has to avoid. -->
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,7 +12,7 @@
   <body>
     <!--
       Structure only. Not one visible word lives in here: every label is written by ui.mjs from
-      strings.mjs, so Task 4.3 can swap the whole page into zh_TW without touching this file.
+      strings.mjs — which is why the whole page switches into 繁體中文 without this file moving.
       Rows (workspaces, clips, doctor probes) are built at runtime from data, which is also why
       there is no placeholder markup to go stale.
     -->
@@ -25,6 +28,13 @@
           <span class="meter"><span class="meter-fill"></span></span>
         </span>
       </div>
+
+      <!-- Two preferences, both instant and both remembered. They sit in the chrome rather than
+           in a settings panel because each is a one-click answer to "I cannot read this". -->
+      <div id="prefs">
+        <select id="lang"></select>
+        <select id="theme"></select>
+      </div>
     </header>
 
     <main id="app">
@@ -34,6 +44,18 @@
         <p class="body"></p>
         <button id="open-suno" type="button"></button>
         <p class="detail"></p>
+      </section>
+
+      <!-- 4.2 leaves a half-finished job in storage; this is where it is offered back. Outlined
+           in the accent rather than filled: it is the person's own unfinished work, and a solid
+           block here would outshout the take sheet it sits on top of. -->
+      <section id="resume" hidden>
+        <p id="resume-line"></p>
+        <div class="resume-actions">
+          <button id="resume-regrant" type="button" hidden></button>
+          <button id="resume-go" type="button"></button>
+          <button id="resume-drop" type="button"></button>
+        </div>
       </section>
 
       <div id="browser" hidden>
@@ -101,7 +123,7 @@
             <button id="start" type="button" disabled></button>
             <button id="stop" type="button" hidden></button>
           </div>
-          <p id="run-note" class="note" hidden></p>
+          <p id="run-note" class="note" aria-live="polite" hidden></p>
         </footer>
 
         <!-- The run's own region. Hidden until a run starts: an empty progress strip on first
@@ -113,7 +135,7 @@
             <span id="prog-count" class="note"></span>
           </div>
 
-          <div id="prog-bar"><span id="prog-fill"></span></div>
+          <div id="prog-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="prog-fill"></span></div>
 
           <div id="prog-stats">
             <span id="stat-bytes" class="pill"><span class="k"></span><span class="v"></span></span>
@@ -126,7 +148,7 @@
           <p id="prog-log"></p>
 
           <div id="outcome" hidden>
-            <p id="outcome-line"></p>
+            <p id="outcome-line" aria-live="polite"></p>
             <p id="outcome-tripped" hidden></p>
             <p id="outcome-file" hidden></p>
             <p id="outcome-fails-title" hidden></p>
@@ -148,6 +170,17 @@
         <p id="doctor-summary"></p>
       </details>
     </main>
+
+    <!-- 站長決策 §0 principle 3, shown before the page can be used and exactly once. A native
+         <dialog> opened with showModal() makes the rest of the document inert, so the "you cannot
+         start an export before reading this" part needs no JavaScript of its own. -->
+    <dialog id="consent">
+      <h2 id="consent-title"></h2>
+      <ul id="consent-points">
+        <li></li><li></li><li></li><li></li>
+      </ul>
+      <button id="consent-ok" type="button"></button>
+    </dialog>
 
     <script type="module" src="src/app/main.mjs"></script>
   </body>

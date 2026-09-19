@@ -26,10 +26,20 @@ const EXTENSION_DIR = path.resolve(fileURLToPath(new URL('../../extension', impo
  * @param {object} [o]
  * @param {string} [o.outMode] value for app.html's `?out=` — 'opfs' keeps E2E writes inside the
  *   browser's own origin-private file system, so no test ever touches the real Downloads folder.
+ * @param {boolean} [o.consent] pre-answer the first-run explanation dialog (§0 principle 3).
+ *   Defaults to true: that dialog is modal, so without this EVERY test in every other file would
+ *   have to dismiss it before it could click anything, and each of those clicks would be testing
+ *   the dialog rather than the thing the test is about. resume.e2e.mjs passes false — it is the
+ *   file whose job is to prove the dialog appears at all.
+ * @param {string} [o.lang] the UI language to pin. Defaults to English, and pinning it is not a
+ *   convenience: without a stored preference the app follows `chrome.i18n.getUILanguage()`, so
+ *   every assertion about a visible word in this suite would pass or fail depending on the
+ *   Windows display language of whoever is running it. (It does; that is how this was found.)
+ * @param {string} [o.theme] likewise — 'dark' is the product's default and the recording format.
  * @returns {Promise<{context: import('playwright').BrowserContext, extensionId: string,
- *   appUrl: string, close: () => Promise<void>}>}
+ *   serviceWorker: import('playwright').Worker, appUrl: string, close: () => Promise<void>}>}
  */
-export async function launchWithExtension({ outMode = 'opfs' } = {}) {
+export async function launchWithExtension({ outMode = 'opfs', consent = true, lang = 'en', theme = 'dark' } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'suno-wav-e2e-'));
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
@@ -46,9 +56,15 @@ export async function launchWithExtension({ outMode = 'opfs' } = {}) {
   const sw = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const extensionId = new URL(sw.url()).host;
 
+  // Written from the SERVICE WORKER rather than from an app page: it has to be in storage before
+  // app.html's first paint, and the app page is the thing whose first paint we are arranging.
+  await sw.evaluate((ui) => chrome.storage.local.set({ ui }),
+    { lang, theme, ...(consent ? { consentAt: Date.now() } : {}) });
+
   return {
     context,
     extensionId,
+    serviceWorker: sw,
     appUrl: `chrome-extension://${extensionId}/app.html?out=${outMode}`,
     async close() {
       await context.close();

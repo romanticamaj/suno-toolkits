@@ -6,14 +6,20 @@
  * selection, ticks, focus. The machine's verdicts get level-meter colours and nothing else does.
  *
  * Constraints baked in here, not optional: zero external resources (system font stacks only, no
- * @font-face, no image file, icons are glyphs), dark as the default theme with a light answer via
- * prefers-color-scheme, nothing below 14px, every transition ≤ 160 ms, and all of it off under
- * prefers-reduced-motion. 1280×720 is the recording format, so row height and type size are set
- * to stay readable at that size rather than to fit more rows.
+ * @font-face, no image file, icons are glyphs), dark as the DEFAULT theme with light and
+ * follow-the-system as the user's other two choices, nothing below 14px, every transition
+ * ≤ 160 ms, and all of it off under prefers-reduced-motion. 1280×720 is the recording format, so
+ * row height and type size are set to stay readable at that size rather than to fit more rows.
  */
 
+/*
+ * Three themes, not two. `data-theme` is written on <html> by app.html (so the first paint is
+ * already dark) and rewritten by ui.mjs from the stored preference. Dark is the default outright
+ * rather than "dark unless the OS says otherwise": this screen is the recording format, and a demo
+ * that comes up white on the reviewer's machine is not the thing that was designed.
+ */
 :root {
-  color-scheme: dark light;
+  color-scheme: dark;
 
   --bg: #0f1620;
   --panel: #161f2b;
@@ -35,8 +41,33 @@
   --ease: 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* Chosen explicitly: the tokens the light theme is made of. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f6fa;
+  --panel: #ffffff;
+  --panel-2: #edf1f7;
+  --rule: #d3dce7;
+  --fg: #15202c;
+  --muted: #5a6b7e;
+  --accent: #8a5f06;
+  --accent-ink: #fffaf0;
+  --ok: #1f7a52;
+  --work: #1b6d8c;
+  --bad: #b32433;
+}
+
+/*
+ * Following the OS, and only when the user asked for that. CSS has no mixin and this project takes
+ * no build step, so the light palette above is repeated here verbatim — one duplicated block is a
+ * smaller price than a preprocessor in a zero-dependency extension. EDIT BOTH, always: a token
+ * changed in one place and not the other splits the light theme in half depending on how the user
+ * arrived at it, which is the kind of difference nobody notices until a screenshot.
+ */
+:root[data-theme="system"] { color-scheme: dark light; }
+
 @media (prefers-color-scheme: light) {
-  :root {
+  :root[data-theme="system"] {
     --bg: #f3f6fa;
     --panel: #ffffff;
     --panel-2: #edf1f7;
@@ -171,6 +202,30 @@ input:focus { border-color: var(--accent); }
   background: var(--work);
   transition: width 160ms cubic-bezier(0.2, 0, 0, 1);
 }
+
+/* Language and theme. Two plain <select>s: the native control is keyboard- and screen-reader-
+   complete for free, and a hand-built segmented button here would be a second focus idiom on a
+   page whose whole focus treatment is one accent ring. */
+#prefs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#prefs select {
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition: border-color var(--ease);
+}
+
+#prefs select:hover { border-color: var(--accent); }
 
 /* ─────────────────────────────────────────────────────────── layout */
 
@@ -618,6 +673,61 @@ input:focus { border-color: var(--accent); }
 #doctor-results .detail { overflow-wrap: anywhere; }
 #doctor-summary { color: var(--muted); font-size: 14px; }
 
+/* ─────────────────────────────────────────────────────────── resume
+   The person's own unfinished work, handed back. Outlined in the accent rather than filled: a
+   solid yellow block here would outshout the take sheet it sits on top of, and the accent is
+   spent once per screen. */
+
+#resume {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: var(--gap);
+  padding: 12px 16px;
+  border: 1px solid var(--accent);
+  border-left-width: 3px;
+  border-radius: 0 6px 6px 0;
+  background: var(--panel);
+}
+
+#resume-line { margin: 0; }
+.resume-actions { margin-left: auto; display: flex; gap: 10px; }
+.resume-actions button { padding: 6px 16px; font-size: 14px; }
+#resume-go { border-color: var(--accent); font-weight: 600; }
+
+/* ─────────────────────────────────────────────────────────── the first open
+   Four sentences about someone else's account and someone else's disk. It is prose, so it is set
+   as prose — one measure, no icons, and the only button on it is the one that agrees. */
+
+#consent {
+  max-width: 54ch;
+  padding: 26px 28px 22px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+#consent::backdrop { background: rgb(0 0 0 / 0.6); }
+#consent-title { font-size: 19px; margin-bottom: 14px; }
+
+#consent-points {
+  margin: 0 0 22px;
+  padding-left: 22px;
+  color: var(--muted);
+}
+
+#consent-points li { margin-bottom: 8px; }
+
+#consent-ok {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  padding: 9px 20px;
+}
+
 /* ─────────────────────────────────────────────────────────── narrow */
 
 @media (max-width: 900px) {
@@ -633,7 +743,7 @@ input:focus { border-color: var(--accent); }
   /* M-15: the take sheet scrolls sideways rather than squeezing the filename column into one
      character per line. The panel itself never scrolls the page. */
   #clips-panel > table { display: block; overflow-x: auto; }
-  #run-actions { margin-left: 0; }
+  #run-actions, .resume-actions { margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

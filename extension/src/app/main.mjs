@@ -9,7 +9,7 @@
 import { SunoClient } from './suno-client.mjs';
 import { PROBES, runDoctor } from './doctor.mjs';
 import { createUi } from './ui.mjs';
-import { en as strings } from './strings.mjs';
+import * as strings from './strings.mjs';
 import * as outputDir from './output-dir.mjs';
 import * as engine from './engine.mjs';
 import { saveJob, clearJob, loadJob, acquireActive, heartbeat, releaseActive } from './store.mjs';
@@ -44,15 +44,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, fast && ms >= FAST_FLOOR_
 // run — or per panel — would leave a trail of tabs behind the user's back.
 const client = new SunoClient({ chrome });
 
+/** storage.local's third row, beside store.mjs's `job` and `activeJob`. */
+const UI_KEY = 'ui';
+
+/**
+ * The whole locale module, not one table: the page offers a language switch, so ui.mjs needs
+ * `pick` and the list of languages, not a table chosen once at load time.
+ */
 const ui = createUi({
   document,
   strings,
+  // Which language to start in when the user has never chosen. `chrome.i18n` is only consulted
+  // for this one question — every visible word comes from strings.mjs (see its header).
+  uiLanguage: chrome.i18n.getUILanguage(),
   client,
   outMode,
   outputDir,
   version: chrome.runtime.getManifest().version,
   probes: PROBES,
-  runDoctor: ({ onProbe }) => runDoctor({ chrome, client, outMode, onProbe }),
+  runDoctor: ({ onProbe, strings: table }) => runDoctor({ chrome, client, outMode, onProbe, strings: table }),
   engine,
   // store.mjs takes the browser API as an argument so it can run under node:test; binding it here
   // is what keeps that argument out of ui.mjs.
@@ -63,6 +73,15 @@ const ui = createUi({
     acquireActive: (jobId) => acquireActive(chrome, jobId),
     heartbeat: (jobId) => heartbeat(chrome, jobId),
     releaseActive: () => releaseActive(chrome),
+    // The UI preferences row — language, theme, and the timestamp of the first-run explanation.
+    // Deliberately NOT in store.mjs: that file is the job state machine's persistence and its
+    // two keys are part of C20's contract, while this is three scalars no other file reads.
+    // §0 principle 3 — local only, and nothing here is ever sent anywhere.
+    loadUi: async () => (await chrome.storage.local.get(UI_KEY))?.[UI_KEY] || {},
+    saveUi: async (patch) => {
+      const cur = (await chrome.storage.local.get(UI_KEY))?.[UI_KEY] || {};
+      await chrome.storage.local.set({ [UI_KEY]: { ...cur, ...patch } });
+    },
   },
   runtime: {
     // The one `fetch` in the app half of the extension. The engine gets the Response whole so it

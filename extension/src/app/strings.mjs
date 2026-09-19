@@ -1,28 +1,70 @@
 /**
- * Every user-visible word on the app page, in one object.
+ * Every user-visible word on the app page, in one object per language.
  *
- * Why a module and not `chrome.i18n.getMessage` yet: Task 4.3 adds zh_TW and an in-page language
- * switch, and a switch means re-rendering with a *different* table at runtime — which the static
- * `_locales` lookup cannot do (Chrome picks the locale at install time and never changes it).
- * So the shape here is already the shape 4.3 needs: a plain locale table that ui.mjs reads through
- * one injected reference. `en` is the only entry until then.
+ * Why a module and not `chrome.i18n.getMessage`: the page offers an in-page language switch, and
+ * a switch means re-rendering with a *different* table at runtime — which the static `_locales`
+ * lookup cannot do (Chrome picks the locale at install time and never changes it). `_locales`
+ * still exists, and still has to: it is what names the extension in the Chrome toolbar and in the
+ * Web Store listing, neither of which this page can reach. So the split is deliberate — manifest
+ * strings live in `_locales`, screen strings live here.
  *
- * The rule ui.mjs lives by: no visible text is written anywhere but here. That is what makes the
- * 4.3 diff a translation job rather than an audit of every `textContent` in the file.
+ * The rule ui.mjs lives by: no visible text is written anywhere but here. That is what makes a new
+ * language a translation job rather than an audit of every `textContent` in the renderer.
  *
  * A few entries are functions rather than strings because they interpolate. `chrome.i18n` would
  * spell those as `$1` placeholders; a function keeps the substitution in the locale table instead
  * of scattering template literals through the renderer, and it lets a language put the pieces in
- * a different order.
+ * a different order — which zh_TW does, repeatedly.
  *
- * doctor.mjs keeps its own STRINGS for now — those are diagnostic details, they are produced deep
- * inside the probe logic, and folding them in here before 4.3 would touch a file this task has no
- * other reason to open.
+ * What is deliberately NOT translated: Doctor's technical details. `route=studio`, `HTTP 401` and
+ * a slice of a server response body are things the user pastes into an issue, and a translated
+ * `route=工作室` would be a worse bug report. The sentences *around* them are translated; the
+ * machine's own words are not. test/strings.test.mjs pins the two tables key-for-key and
+ * arity-for-arity, because a missing key renders the word "undefined" on the one screen no
+ * English-speaking reader of this repo will ever look at.
  */
 
 export const en = {
   appName: 'WAV Exporter for Suno',
+  /** The `lang` attribute for the document: BCP-47, which is not the same spelling as the key. */
+  htmlLang: 'en',
   version: (v) => `v${v}`,
+
+  // The language names stay in their own language in every table — a list that says "Chinese
+  // (Traditional)" is useless to the person who needs to find it.
+  lang: {
+    label: 'Language',
+    en: 'English',
+    zh_TW: '繁體中文',
+  },
+  theme: {
+    label: 'Theme',
+    dark: 'Dark',
+    light: 'Light',
+    system: 'System',
+  },
+
+  /**
+   * 站長決策 §0 principle 3, said on the screen and not only in a policy document. The four points
+   * are the four things this extension actually does with the user's account, in the order they
+   * happen, and they must stay word-for-word compatible with the privacy policy.
+   */
+  consent: {
+    title: 'What this tool does',
+    p1: 'It reads your signed-in session on suno.com and calls Suno\'s own API on your behalf, to list your songs and get their download links.',
+    p2: 'It opens one suno.com tab to do that. You can close it when the export is done.',
+    p3: 'It writes the WAV files and their JSON sidecars into the folder you choose, and nowhere else.',
+    p4: 'It keeps your download progress on this machine only. Nothing is sent anywhere but Suno.',
+    ok: 'I understand',
+  },
+
+  /** The offer to pick up a job a closed tab or a crash left half-finished. */
+  resume: {
+    line: (name, ok, total) => `Unfinished from last time: ${name}, ${ok}/${total} done`,
+    go: 'Resume',
+    drop: 'Discard',
+    regrant: (dir) => `Re-authorize ${dir}`,
+  },
 
   session: {
     in: 'Signed in',
@@ -115,6 +157,7 @@ export const en = {
    */
   run: {
     title: 'Export',
+    progressLabel: 'Export progress',
     waitFor: 'Wait for takes that are still rendering',
     waitMinutes: 'for up to (minutes)',
     preview: 'Preview',
@@ -188,8 +231,27 @@ export const en = {
   doctor: {
     title: 'Doctor',
     run: 'Run doctor',
+    step: (n) => `D${n}`,
     summary: (allOk) => (allOk ? 'All checks passed' : 'Something failed — see the rows above'),
     crashed: (why) => `Doctor itself crashed: ${why}`,
+    /**
+     * The probe details doctor.mjs produces. These are sentences about the user's own machine, so
+     * they are translated; the values they sit next to (`HTTP 401`, `route=studio`, an origin, a
+     * token length) are not, and never should be.
+     */
+    detail: {
+      noTab: 'could not open a suno.com tab',
+      noBridge: 'the suno.com tab did not answer (content script not injected? reload that tab)',
+      skipped: 'skipped: no bridge',
+      notLoggedIn: 'Sign in to suno.com first',
+      outDirOpfs: 'OPFS (test mode)',
+      outDirNone: 'no folder chosen yet',
+      outDirRegrant: 'permission needs re-grant (click "Re-authorize")',
+      outDirGranted: 'granted',
+      wavHostPending: 'filled in during a download',
+      noS3Origin: 'no S3 origin in host_permissions',
+      s3Denied: 'host permission not granted',
+    },
   },
 
   glyph: {
@@ -198,3 +260,225 @@ export const en = {
     na: '–',
   },
 };
+
+/**
+ * 繁體中文（台灣）。
+ *
+ * 翻譯原則：說「這台機器會做什麼」，不說介面術語。`take`→「take」在中文音樂圈通用，保留；
+ * `workspace`→「工作區」；`clip`→「歌曲」（Suno 自己在中文介面用這個詞）。Doctor 的技術細節
+ * （`HTTP 401`、`route=studio`、host 名稱）一律不翻，那是要貼進 issue 的東西。
+ */
+export const zh_TW = {
+  appName: 'Suno WAV 匯出工具',
+  htmlLang: 'zh-TW',
+  version: (v) => `v${v}`,
+
+  lang: {
+    label: '語言',
+    en: 'English',
+    zh_TW: '繁體中文',
+  },
+  theme: {
+    label: '外觀',
+    dark: '暗色',
+    light: '亮色',
+    system: '跟隨系統',
+  },
+
+  consent: {
+    title: '本工具會做什麼',
+    p1: '讀取你在 suno.com 的登入狀態，代你呼叫 Suno 的 API，取得你的歌曲清單與下載連結。',
+    p2: '為此會開一個 suno.com 分頁。匯出結束後你可以關掉它。',
+    p3: '把 WAV 與對應的 JSON 檔寫進你選的資料夾，不會寫到別的地方。',
+    p4: '下載進度只保存在這台電腦上。除了 Suno 以外，不會把任何資料傳到別處。',
+    ok: '我了解',
+  },
+
+  resume: {
+    line: (name, ok, total) => `上次未完成：${name}，${ok}/${total} 完成`,
+    go: '續傳',
+    drop: '放棄',
+    regrant: (dir) => `重新授權 ${dir}`,
+  },
+
+  session: {
+    in: '已登入',
+    out: '未登入',
+  },
+  routeLabel: '下載路徑',
+  route: {
+    studio: 'Studio',
+    legacy: 'Legacy',
+  },
+  allowanceLabel: '本期已用下載',
+  allowance: (used, limit) => `${used}/${limit}`,
+  unknown: '—',
+  billingUnreadable: (why) => `讀不到你的方案（${why}）。等 Suno 恢復回應後重新整理。`,
+
+  signIn: {
+    title: '請先在 suno.com 登入',
+    body: '這個工具是從你自己的 Suno 帳號匯出歌曲，所以需要你已登入的連線狀態。'
+      + '請先到 suno.com 登入，再回到這個分頁。',
+    open: '開啟 suno.com',
+    detail: (why) => `細節：${why}`,
+  },
+
+  workspaces: {
+    title: '工作區',
+    search: '搜尋工作區',
+    searchHint: '輸入名稱的一部分',
+    loading: '正在讀取你的工作區…',
+    none: '沒有符合的工作區。',
+    empty: '這個帳號還沒有任何工作區。',
+    failed: (why) => `列出工作區失敗：${why}`,
+    clipCount: (n) => `${n} 首`,
+  },
+
+  clips: {
+    title: '歌曲',
+    pick: '還沒選任何東西 — 請先從左邊挑一個工作區。',
+    loading: '正在讀取歌曲…',
+    empty: '這個工作區裡沒有歌曲。',
+    failed: (why) => `列出歌曲失敗：${why}`,
+    selectAll: '全選',
+    selectComplete: '只選已完成',
+    onlyLabel: '用 id 或標題挑選（用逗號分隔）',
+    onlyHint: 'night, 1111aaaa',
+    selected: (n, total) => `已選 ${n} / 共 ${total}`,
+    columns: {
+      pick: 'Take',
+      status: '狀態',
+      duration: '長度',
+      title: '標題',
+      file: '存成',
+    },
+    status: {
+      complete: '已完成',
+      streaming: '仍在算圖',
+      submitted: '排隊中',
+      queued: '排隊中',
+      error: '失敗',
+    },
+    statusUnknown: (raw) => raw,
+    wavExt: '.wav',
+  },
+
+  output: {
+    title: '存到',
+    opfs: 'OPFS（測試模式）',
+    none: '還沒選資料夾',
+    pick: '選擇資料夾',
+    change: '換資料夾',
+    regrant: '重新授權',
+    regrantNeeded: '需要重新授權',
+    failed: (why) => `開不了那個資料夾：${why}`,
+  },
+
+  start: '開始匯出',
+
+  run: {
+    title: '匯出',
+    progressLabel: '匯出進度',
+    waitFor: '等待仍在算圖的 take',
+    waitMinutes: '最多等（分鐘）',
+    preview: '預覽',
+    stop: '停止',
+    needFolder: '請先選一個要存檔的資料夾',
+    needPicks: '至少要勾一個 take',
+    running: '已經有一個匯出在跑了',
+    ready: (n) => `匯出 ${n} 個 take`,
+    busy: '另一個分頁正在匯出。請先讓它跑完或關掉，再試一次。',
+
+    phase: {
+      idle: '待命',
+      billing: '正在讀取你的方案',
+      listing: '正在列出工作區',
+      waiting: '等待算圖完成',
+      planning: '正在決定檔名',
+      resuming: '正在檢查哪些已經存過',
+      preparing: '正在向 Suno 要 WAV',
+      downloading: '下載中',
+      finishing: '正在寫結果檔',
+      done: '完成',
+      stopped: '已停止',
+      failed: '失敗',
+    },
+    progress: (ok, total) => `已匯出 ${ok}/${total}`,
+
+    bytesLabel: '已下載',
+    bytes: (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} kB`),
+    routeLabel: '下載路徑',
+    allowanceLabel: '本期已用下載',
+    allowanceMove: (before, after) => `${before} → ${after}`,
+
+    resultColumn: '匯出結果',
+    clipStatus: {
+      waiting: '等待中',
+      queued: '排隊中',
+      'not-run': '未匯出',
+      ok: '已存檔',
+      skipped: '已在磁碟上',
+      failed: '失敗',
+      'not-attempted': '未嘗試',
+    },
+
+    previewSummary: (n, dir) => `會寫 ${n} 個檔案到 ${dir}。目前什麼都還沒寫 — 這只是預覽。`,
+    doneSummary: (ok, total, skipped) => `完成 — ${total} 個中匯出了 ${ok} 個`
+      + (skipped ? `，其中 ${skipped} 個原本就在磁碟上` : '') + '。',
+    stoppedSummary: (ok, total) => `已停止 — 你按下停止前，${total} 個中匯出了 ${ok} 個。`,
+    failedSummary: (why) => `匯出中斷：${why}`,
+    trippedSummary: (why) => `為了保護你的下載額度而停止：${why}`,
+    resultFile: (dir) => `結果檔已寫到 ${dir}/_download_result.json`,
+    failuresTitle: '沒有匯出的：',
+    failure: (file, why) => `${file} — ${why}`,
+
+    quotaShort: (n) => `這一批還差 ${n} 次下載，本期額度不夠。`,
+    quotaOpen: '開啟 suno.com',
+  },
+
+  doctor: {
+    title: '診斷',
+    run: '執行診斷',
+    step: (n) => `D${n}`,
+    summary: (allOk) => (allOk ? '所有檢查都通過' : '有項目失敗 — 看上面的列'),
+    crashed: (why) => `診斷本身壞掉了：${why}`,
+    detail: {
+      noTab: '開不了 suno.com 分頁',
+      noBridge: 'suno.com 分頁沒有回應（content script 沒注入？重新整理那個分頁）',
+      skipped: '已略過：沒有 bridge',
+      notLoggedIn: '請先在 suno.com 登入',
+      outDirOpfs: 'OPFS（測試模式）',
+      outDirRegrant: '權限需要重新授權（按「重新授權」）',
+      outDirNone: '還沒選資料夾',
+      outDirGranted: '已授權',
+      wavHostPending: '下載過程中才會填上',
+      noS3Origin: 'host_permissions 裡沒有 S3 origin',
+      s3Denied: 'host 權限未授權',
+    },
+  },
+
+  glyph: {
+    ok: '✓',
+    bad: '✗',
+    na: '–',
+  },
+};
+
+/** The languages the switch offers, in the order it offers them. */
+export const LANGS = ['en', 'zh_TW'];
+
+const TABLES = { en, zh_TW };
+
+/** A locale table for a key, falling back to English rather than to `undefined`. */
+export function pick(lang) {
+  return TABLES[lang] || en;
+}
+
+/**
+ * Which table to start in when the user has never chosen. Any Chinese UI language gets zh_TW —
+ * zh-CN is Simplified and this table is Traditional, but a Simplified reader can read it, and the
+ * alternative for them is English. Everything else gets English.
+ */
+export function defaultLang(uiLanguage) {
+  return /^zh\b/i.test(String(uiLanguage || '').replace('_', '-')) ? 'zh_TW' : 'en';
+}
