@@ -312,3 +312,13 @@ test('pool: at most `limit` in flight, results keep input order', async () => {
   const out = await pool([3, 1, 2], 2, async x => { inFlight++; peak = Math.max(peak, inFlight); await new Promise(r => setTimeout(r, x)); inFlight--; return x * 10; });
   assert.deepEqual(out, [30, 10, 20]); assert.equal(peak, 2);
 });
+
+// ───────────────────────── U-19 the CLI imports this logic instead of keeping a second copy
+
+test('download.mjs imports its pure logic from lib/download-core.mjs — no second copy of planFiles/verifyWav may exist', () => {
+  // Task 0.3. Two copies of the naming rule is exactly how the Node runner and the extension
+  // would drift into naming the same clip two different ways; this keeps the CLI honest.
+  const src = fs.readFileSync(path.join(HERE, '..', 'skills', 'suno-download', 'scripts', 'download.mjs'), 'utf8');
+  assert.match(src, /from '\.\.\/\.\.\/\.\.\/lib\/download-core\.mjs'/);
+  assert.doesNotMatch(src, /^function (planFiles|sanitize|applyOnly|readEmbeddedId|checkWavSize|fmtDur|verifyWav)\b/m);
+});
