@@ -527,8 +527,16 @@ input:focus { border-color: var(--accent); }
   overflow-wrap: anywhere;
 }
 
-#outcome-fails {
+/* The heading and its list only ever appear together, so the gap above the pair lives on the
+   heading and the list sits tight under it. */
+#outcome-fails-title {
   margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+#outcome-fails {
+  margin: 4px 0 0;
   padding-left: 22px;
   font-size: 14px;
   color: var(--muted);
@@ -615,7 +623,10 @@ input:focus { border-color: var(--accent); }
 @media (max-width: 900px) {
   #browser {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "ws" "clips" "run";
+    /* Every named area must be listed here, not just the ones visible before a run: an area the
+       narrow template forgets (`prog` did) gets an implicit column of its own the moment its
+       panel is shown, and the whole stack collapses to a sliver. */
+    grid-template-areas: "ws" "clips" "run" "prog";
   }
   #bar, #app { padding-left: 16px; padding-right: 16px; }
   #clips .file { display: none; }

@@ -127,7 +127,6 @@ export const en = {
     ready: (n) => (n === 1 ? 'Export 1 take' : `Export ${n} takes`),
     busy: 'Another tab is already exporting. Finish or close it, then try again.',
 
-    phaseLabel: 'Stage',
     // The engine's phases, in the words of the thing the user is waiting for rather than the
     // words of the state machine.
     phase: {

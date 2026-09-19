@@ -688,7 +688,11 @@ export function createUi({
         fails.append(li);
       }
     }
-    show(fails, fails.childElementCount > 0);
+    // The list of filenames says nothing on its own about whether these are the takes that were
+    // saved or the ones that were not, so it gets a heading — and only when it has entries.
+    const anyFails = fails.childElementCount > 0;
+    note($('#outcome-fails-title'), anyFails ? S.run.failuresTitle : '');
+    show(fails, anyFails);
 
     // §0 principle 2: running out of allowance is told as a number and a way to the account page.
     // There is no "continue anyway" here, and nowhere in this file one could be added — the route
@@ -728,6 +732,13 @@ export function createUi({
     // C20. A preview writes no file and touches no stored job, so it takes no lock: refusing a
     // read-only plan because another tab is downloading would be a refusal with nothing behind it.
     if (!dryRun) {
+      // Two different faults land in this one `false`: the lock is genuinely held by another tab,
+      // or extension storage could not be read or written at all. Collapsing both into "do not
+      // start" is the safe default either way — never open a second writer onto the same folder,
+      // and a storage layer that cannot record the run cannot be trusted to hand back the lock.
+      // The message stays S.run.busy, which names the common case; the rarer storage failure is
+      // mis-described by it, and that is the price of not inventing a diagnosis the UI does not
+      // have. If it ever needs telling apart, it has to be told apart *here*, not in the string.
       let mine = false;
       try {
         mine = await store.acquireActive(job.jobId);

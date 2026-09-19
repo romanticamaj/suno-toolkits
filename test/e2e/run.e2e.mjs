@@ -278,3 +278,46 @@ test('E-5: the running job is in storage under the single-run lock, so 4.3 can o
     await h.close();
   }
 });
+
+/**
+ * The narrow layout and a running export are each fine on their own — which is exactly why this
+ * intersection needs its own guard. `#progress` is hidden until Start, so a narrow
+ * `grid-template-areas` that forgets its `prog` area looks correct in every screenshot taken
+ * before a run and only collapses once the panel appears: the forgotten area gets an implicit
+ * column, and the three real panels are squeezed into a sliver beside it. Nothing throws, no
+ * count is wrong, and the bug is invisible to every other test in this file.
+ */
+test('E-5: at narrow width, starting a run must not squeeze the panels into a sliver', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
+    await openSuno(h);
+
+    const app = await h.context.newPage();
+    await app.setViewportSize({ width: 800, height: 1000 });
+    await app.goto(`${h.appUrl}&fast=1`);
+    await app.waitForSelector('#workspaces li', { timeout: 60000 });
+    await app.locator('#workspaces li', { hasText: LAKESIDE }).click();
+    await app.waitForSelector('#clip-rows tr', { timeout: 60000 });
+
+    // The default selection is the finished takes, so the run completes without waiting.
+    await app.click('#start');
+    await waitForOutcome(app);
+
+    // The take sheet is the panel the user reads filenames in; at 800px it must still have most
+    // of the width, not a column left over after an implicit one.
+    const width = await app.evaluate(
+      () => document.getElementById('clips-panel').getBoundingClientRect().width);
+    assert.ok(width > 400, `#clips-panel collapsed to ${Math.round(width)}px at an 800px viewport`);
+
+    // And the stack must not have pushed the page sideways to make room for it.
+    const overflow = await app.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    assert.ok(overflow.scroll <= overflow.client,
+      `the page scrolls sideways: ${overflow.scroll} > ${overflow.client}`);
+  } finally {
+    await h.close();
+  }
+});
