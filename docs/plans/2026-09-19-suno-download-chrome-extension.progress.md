@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T13:58:55.330Z
+更新：2026-09-19T14:21:16.771Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -25,8 +25,8 @@
 | 5.2 | done | 1 | 0bd58fe | opus ✓ / sonnet ✗→裁決通過 | sonnet 的唯一 finding：ui.mjs:99 filenameRejected 規則無來源——它是 5.4 預接（brief 明列）；5.4 必補 engine 來源、正則錨定 ^、註解與測試。plugin.json 0.12.0 |
 | 5.3 | human-pending | | | | 程式路徑已在 4.3/5.1 完成（restoreFsaDir needsGesture → 重新授權 → 續傳）；只剩真機 QA，見待站長 |
 | 5.4 | done | 1 | d4aa500 | opus ✓ / sonnet ✓ | OPFS 對 . / .. / a/b / 空名丟 TypeError 實測；5.2 finding 三項補齊 |
-| 6.1 | in-progress | 1 | | | |
-| 6.2 | todo | | | | |
+| 6.1 | done | 1 | 975a651 | opus ✓ / sonnet ✓ | icons deterministic、16px 可辨；三張截圖 mock；E2E 平行在高負載 flake（序列 32/32） |
+| 6.2 | in-progress | 1 | | | |
 | 6.3 | todo | | | | |
 | 6.4 | todo | | | | |
 
@@ -60,6 +60,7 @@
   2. M-4：下載到一半**重啟 Chrome** → 重開 app → 橫幅 + 「重新授權 <資料夾>」按鈕 → 授權後續傳 → 同上。**記錄**：授權提示是否出現三選一「每次都允許」（回填 §3.3）、Chrome 版本、日期。
   3. L-6：同上流程再跑一次確認可重現。
   不花 credits；Studio route 實測不計 download allowance，但請記錄 before/after。
+- [ ] （可選，Task 6.1）換設計稿：覆蓋 `extension/icons/icon{16,32,48,128}.png` 與 `extension/store/promo-440x280.png`（測試只驗尺寸）；promo 目前無文字，用任意工具加文案後覆蓋。
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
 ## 已回填的待驗證事實
@@ -78,6 +79,7 @@
 - 測試強化（可併入 3.5 或 5.2）：checkWavSize 上界 1.05 尚無測試；readEmbeddedId 的奇數 pad byte 需 make-wav 產生奇數長度 top-level chunk 才能釘住。
 - Task 2.1：test/extension-manifest.test.mjs 的「extension/ 零 http(s):// 字串」守門目前只排除 manifest.json；cs-bridge.js 會含 https://studio-api-prod.suno.com，需把例外放寬為「manifest.json + cs-bridge.js（或一個明確列名的 constants 檔）」，不要刪掉這條測試。
 - Task 1.3（E2E harness）：Playwright 載入 unpacked extension 必須 channel:'chromium' + ignoreDefaultArgs:['--disable-extensions']；品牌 Chrome 151 與 headless shell 都拒絕 --load-extension。headless:true 可用。
+- Task 6.3（E2E 穩定性）：`test:e2e` 平行在機器高負載時 flake（站長機器同時有 100+ 個 Chrome process）；序列 39 s 全綠、平行理想 14 s。決策：`package.json` 的 `test:e2e` 加 `--test-concurrency=3`（折衷），README 註明 CI 可用 1。
 - Task 6.3（打包）：zip **必須排除** `extension/store/**` 與 `extension/*.md`（DESIGN.md、store 文件不該進商店包）；check:ext 的檔案計數會因此變動，測試同步調整。
 - Task 6.3（打包）：build-extension.mjs 的 assertZipShape 應加「check() 走訪到的檔案集合 == zip entries」雙向比對（目前只斷言不該有什麼）；--root 缺值要給清楚錯誤；zip entry 名解碼應看 general-purpose bit 11；Windows 分支 -Command 字串內插對含單引號路徑不安全（改用 '' 跳脫或 -EncodedCommand）。
 - mock-suno.mjs 未涵蓋 legacy 端點（POST /api/gen/{id}/convert_wav/、GET /api/gen/{id}/wav_file/），落到 404 而 interpretLegacyPoll 把 404 當 wait；若後續 E2E 要走 legacy 需補。Node 整合測試用 fake-suno.mjs，不受影響。
