@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 
 // U-20. The manifest is the one file a Chrome Web Store reviewer reads first, and
 // every permission in it is a promise to the user (§0 principle 3: only the signed-in
@@ -57,4 +59,84 @@ test('extension sources contain no absolute URLs (no remote code, no CDN)', () =
     if (/https?:\/\//.test(fs.readFileSync(p, 'utf8'))) offenders.push(rel);
   }
   assert.deepEqual(offenders, []);
+});
+
+// U-21. The checks in build-extension.mjs are the same promises as the tests above, but
+// enforced at packaging time — the moment a .zip is about to leave this machine. These
+// tests exercise the gate itself: a gate that never says no is not a gate.
+//
+// Only --check is exercised here. Full packaging spawns PowerShell and writes dist/,
+// which is too slow and too side-effecting for a unit suite; it is verified by hand.
+function runBuild(args) {
+  try {
+    return {
+      status: 0,
+      out: execFileSync(process.execPath, ['scripts/build-extension.mjs', ...args], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    };
+  } catch (e) {
+    return { status: e.status ?? 1, out: (e.stdout || '') + (e.stderr || '') };
+  }
+}
+
+// Copies extension/ to a throwaway dir, lets `mutate` break it, and runs --check there.
+function checkMutatedCopy(mutate) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-check-'));
+  try {
+    fs.cpSync('extension', tmp, { recursive: true });
+    mutate(tmp);
+    return runBuild(['--check', '--root', tmp]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('build-extension --check passes on the real extension directory', () => {
+  assert.equal(runBuild(['--check']).status, 0);
+});
+
+test('build-extension --check rejects a manifest whose permissions grew — the review gate must be automatic', () => {
+  const r = checkMutatedCopy((tmp) => {
+    const f = path.join(tmp, 'manifest.json');
+    const m = JSON.parse(fs.readFileSync(f, 'utf8'));
+    m.permissions.push('tabs');
+    fs.writeFileSync(f, JSON.stringify(m));
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /permissions/);
+});
+
+// src/core/** is the pure layer: it must stay runnable under plain node:test with no
+// browser and no extension APIs, so a single stray `node:` import is a build failure.
+test('build-extension --check rejects a core file that imports node:', () => {
+  const r = checkMutatedCopy((tmp) => {
+    fs.writeFileSync(path.join(tmp, 'src/core/bad.mjs'), "import fs from 'node:fs';\n");
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /src[\\/]core[\\/]bad\.mjs/);
+});
+
+// Tests must never ship to the Web Store: they are dead weight in the package and they
+// tell a reviewer the extension does things the manifest never declared.
+test('build-extension --check rejects a stray *.test.mjs inside the extension tree', () => {
+  const r = checkMutatedCopy((tmp) => {
+    fs.writeFileSync(path.join(tmp, 'foo.test.mjs'), "import test from 'node:test';\n");
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /foo\.test\.mjs/);
+});
+
+// A zh_TW key that silently disappears ships raw __MSG_…__ placeholders to every
+// Chinese user, which no test above catches once the file is merely *shorter*.
+test('build-extension --check rejects a locale missing an en key', () => {
+  const r = checkMutatedCopy((tmp) => {
+    const f = path.join(tmp, '_locales/zh_TW/messages.json');
+    const m = JSON.parse(fs.readFileSync(f, 'utf8'));
+    delete m.extDesc;
+    fs.writeFileSync(f, JSON.stringify(m));
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /extDesc/);
 });

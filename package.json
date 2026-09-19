@@ -10,6 +10,8 @@
     "submit": "node skills/suno-submit/scripts/submit.mjs",
     "queue": "node skills/suno-submit/scripts/queue.mjs",
     "download": "node skills/suno-download/scripts/download.mjs",
+    "build:ext": "node scripts/build-extension.mjs",
+    "check:ext": "node scripts/build-extension.mjs --check",
     "postinstall-hint": "echo 'Run: npx playwright install chrome'"
   },
   "dependencies": {
