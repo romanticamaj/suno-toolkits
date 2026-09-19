@@ -1,12 +1,12 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T08:29:26.085Z
+更新：2026-09-19T08:38:54.666Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
 | 0.1 | done | 2 | 92c2571, 5cfac2f | opus ✓ / sonnet ✓ | 第 1 輪 sonnet 兩條 findings 裁決為計畫明定（§3.6 DOWNLOAD_POOL=6；介面 applyOnly([]) 回原陣列），第 2 輪僅揭露＋釘測試 |
-| 0.2 | in-progress | 1 | | | |
-| 0.3 | todo | | | | |
+| 0.2 | done | 1 | 1118c2e | opus ✓ / sonnet ✓ | ffprobe 複驗 make-wav 產物 OK |
+| 0.3 | in-progress | 1 | | | |
 | 1.1 | todo | | | | |
 | 1.2 | todo | | | | |
 | 1.3 | todo | | | | |
@@ -41,6 +41,8 @@
 
 ## 帶入後續 task 的約束
 - Task 0.3：download.mjs 不得改接 DOWNLOAD_POOL（維持 8）；planFiles 傳 { maxFileChars: 240 - OUT_DIR.length - 5 } 並把 warnings 印成原文；--only "," → [] 仍須以 nothing matched --only 退出（呼叫 applyOnly 前自行守）；matchWorkspace 三種 error 還原成原 console.error + throw 文案。
+- Task 0.3：verifyWav 失敗路徑的 idVerified 恆 false，不代表「有比對且不符」；Node 的 checkQuotaTripwire 外層條件（studio route、!FORCE、TRIPWIRE_AFTER、fired-set）留在呼叫端。
+- 測試強化（可併入 3.5 或 5.2）：checkWavSize 上界 1.05 尚無測試；readEmbeddedId 的奇數 pad byte 需 make-wav 產生奇數長度 top-level chunk 才能釘住。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
