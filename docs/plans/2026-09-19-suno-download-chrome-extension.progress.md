@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T09:24:49.021Z
+更新：2026-09-19T09:33:41.453Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -9,8 +9,8 @@
 | 0.3 | done | 2 | a0dffab, 77fec62 | opus ✓ / sonnet ✓ | live-pending: L-2 dry-run 比對待站長；第 2 輪修 tripwire 重讀不可讀→明確停（舊版靠 NaN 意外停）；plugin.json 0.10.0 涵蓋整個 task |
 | 1.1 | done | 1 | afa46c0 | opus ✓ / sonnet ✓ | Playwright headless 載入零錯誤；sw.js 改用 runtime.getContexts（見已回填） |
 | 1.2 | done | 1 | 7a111b6 | opus ✓ / sonnet ✓ | zip 19 entries、解壓 headless 可載入 |
-| 1.3 | in-progress | 1 | | | |
-| 2.1 | todo | | | | |
+| 1.3 | done | 1 | 995c138 | opus ✓ / sonnet ✓ | E2E 3 案例 3 s；V-E2E-1 留 2.1 |
+| 2.1 | in-progress | 1 | | | |
 | 2.2 | todo | | | | |
 | 2.3 | todo | | | | |
 | 3.1 | todo | | | | |
@@ -58,6 +58,7 @@
 - Task 2.1：test/extension-manifest.test.mjs 的「extension/ 零 http(s):// 字串」守門目前只排除 manifest.json；cs-bridge.js 會含 https://studio-api-prod.suno.com，需把例外放寬為「manifest.json + cs-bridge.js（或一個明確列名的 constants 檔）」，不要刪掉這條測試。
 - Task 1.3（E2E harness）：Playwright 載入 unpacked extension 必須 channel:'chromium' + ignoreDefaultArgs:['--disable-extensions']；品牌 Chrome 151 與 headless shell 都拒絕 --load-extension。headless:true 可用。
 - Task 6.3（打包）：build-extension.mjs 的 assertZipShape 應加「check() 走訪到的檔案集合 == zip entries」雙向比對（目前只斷言不該有什麼）；--root 缺值要給清楚錯誤；zip entry 名解碼應看 general-purpose bit 11；Windows 分支 -Command 字串內插對含單引號路徑不安全（改用 '' 跳脫或 -EncodedCommand）。
+- mock-suno.mjs 未涵蓋 legacy 端點（POST /api/gen/{id}/convert_wav/、GET /api/gen/{id}/wav_file/），落到 404 而 interpretLegacyPoll 把 404 當 wait；若後續 E2E 要走 legacy 需補。Node 整合測試用 fake-suno.mjs，不受影響。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
