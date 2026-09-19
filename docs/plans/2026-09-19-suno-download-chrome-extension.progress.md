@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T13:23:33.002Z
+更新：2026-09-19T13:50:50.176Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -22,9 +22,9 @@
 | 4.2 | done | 2 | 688149b, 2629447 | opus ✓ / sonnet ✓ | 第 2 輪修窄寬 grid 漏 prog；M-8 兩分頁互斥已自動化證明；停止延遲實測 4 min（引擎待修） |
 | 4.3 | done | 1 | 8e5aa63 | opus ✓ / sonnet ✓ | zh_TW/en、consent、主題三態、字串守門、aria；E2E 冷啟動一次 flake（timeout 60 s） |
 | 5.1 | done | 1 | f4a7f3d | opus ✓ / sonnet ✓ | 斷線 2.3 s 內 stopped；abort 0.07 s；401 重試；Downloading；plugin.json 0.11.0 |
-| 5.2 | in-progress | 1 | | | |
-| 5.3 | todo | | | | |
-| 5.4 | todo | | | | |
+| 5.2 | done | 1 | 0bd58fe | opus ✓ / sonnet ✗→裁決通過 | sonnet 的唯一 finding：ui.mjs:99 filenameRejected 規則無來源——它是 5.4 預接（brief 明列）；5.4 必補 engine 來源、正則錨定 ^、註解與測試。plugin.json 0.12.0 |
+| 5.3 | human-pending | | | | 程式路徑已在 4.3/5.1 完成（restoreFsaDir needsGesture → 重新授權 → 續傳）；只剩真機 QA，見待站長 |
+| 5.4 | in-progress | 1 | | | |
 | 6.1 | todo | | | | |
 | 6.2 | todo | | | | |
 | 6.3 | todo | | | | |
@@ -55,6 +55,11 @@
 - [ ] M-2（Task 4.2）：fsa 模式下未選資料夾 → Start disabled 並提示先選資料夾；選資料夾用 showDirectoryPicker 無法自動化，請在真 Chrome 點一次確認（不花 credits）。
 - [ ] M-13（Task 4.3）：用 en-US 與 zh-TW 顯示語言的 Chrome 各首裝一次，確認開起來就是對的語言（E2E 刻意釘住語言，這條只有單元測試）。不花 credits。
 - [ ] M-5/M-6/M-7（Task 5.1）：真機在下載中關閉 suno.com 分頁 → 30 s 內 stopped + 續傳；真機登出 → 「session ended」文案；Memory Saver 丟棄分頁（autoDiscardable:false 應防止）。不花 credits（≤ 3 clip workspace，Studio route）。
+- [ ] **Task 5.3 手動 QA（M-3、M-4、L-6）**：真 Chrome 載入 unpacked（chrome://extensions → 載入未封裝 → extension/），登入 suno.com，選一個 ≤ 3 clip 的 workspace（Studio route 不計配額，仍先看 allowance），選一個 repo 外的暫存資料夾。
+  1. M-3：開始匯出 → 下載到一半關閉 app 分頁 → 點工具列圖示重開 → 應看到「上次未完成」橫幅 → 按續傳 → 結果檔 skipped + ok === selected；資料夾無半檔。
+  2. M-4：下載到一半**重啟 Chrome** → 重開 app → 橫幅 + 「重新授權 <資料夾>」按鈕 → 授權後續傳 → 同上。**記錄**：授權提示是否出現三選一「每次都允許」（回填 §3.3）、Chrome 版本、日期。
+  3. L-6：同上流程再跑一次確認可重現。
+  不花 credits；Studio route 實測不計 download allowance，但請記錄 before/after。
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
 ## 已回填的待驗證事實
