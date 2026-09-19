@@ -1,0 +1,17 @@
+{
+  "accessible_features": [
+    { "name": "studio" },
+    { "name": "stems" }
+  ],
+  "download_usage": {
+    "current_period_downloads_used": 3,
+    "current_period_downloads_limit": 60,
+    "additional_download_remaining": 7,
+    "current_period_download_top_ups_purchased": 0,
+    "current_period_download_top_up_purchase_limit": 60
+  },
+  "download_credit_packs": [
+    { "count": 1, "price_usd": 2.99 },
+    { "count": 3, "price_usd": 8.95 }
+  ]
+}

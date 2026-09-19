@@ -1,0 +1,23 @@
+{
+  "projects": [
+    {
+      "id": "2a1c9f60-0b3d-4f7a-9a1e-6f0c1d2e3a40",
+      "name": "Camp",
+      "clip_count": 4,
+      "created_at": "2026-08-01T10:00:00.000Z"
+    },
+    {
+      "id": "3b2d0a71-1c4e-4a8b-8b2f-7a1d2e3f4b51",
+      "name": "Camp",
+      "clip_count": 2,
+      "created_at": "2026-08-14T09:30:00.000Z"
+    },
+    {
+      "id": "4c3e1b82-2d5f-4b9c-9c30-8b2e3f4a5c62",
+      "name": "Lakeside Nocturne",
+      "clip_count": 4,
+      "created_at": "2026-09-02T18:05:00.000Z"
+    }
+  ],
+  "num_total_results": 3
+}

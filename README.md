@@ -79,6 +79,18 @@ claude --chrome --plugin-dir <path-to-this-repo>
 
 Edit a `SKILL.md`, then `/reload-plugins`. Bump `version` in `.claude-plugin/plugin.json` per change — that is the number the reload shows.
 
+Tests:
+
+```
+npm test                          # unit tests, node:test, ~1s
+npx playwright install chromium   # once — the E2E suite needs the full chromium build
+npm run test:e2e                  # loads the unpacked extension in headless Chrome
+```
+
+The E2E suite runs the extension against a mocked `suno.com`, studio-api and WAV host, so it never
+spends a download from your account. Branded Chrome and the headless shell both refuse
+`--load-extension`, which is why `playwright install chromium` is a separate step.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
