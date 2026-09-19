@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T14:34:52.614Z
+更新：2026-09-19T14:56:12.456Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -27,8 +27,8 @@
 | 5.4 | done | 1 | d4aa500 | opus ✓ / sonnet ✓ | OPFS 對 . / .. / a/b / 空名丟 TypeError 實測；5.2 finding 三項補齊 |
 | 6.1 | done | 1 | 975a651 | opus ✓ / sonnet ✓ | icons deterministic、16px 可辨；三張截圖 mock；E2E 平行在高負載 flake（序列 32/32） |
 | 6.2 | done | 1 | 1718a05 | opus ✓ / sonnet ✓ | 政策逐句有程式證據；需站長決定 4 項（見待站長） |
-| 6.3 | in-progress | 1 | | | |
-| 6.4 | todo | | | | |
+| 6.3 | done | 1 | 50e8cc5, af28dfd | opus ✓ / sonnet ✓ | zip 30 entries 雙向釘住；release gate；SHA-256 複驗一致；E2E =3 折衷、=1 穩 |
+| 6.4 | in-progress | 1 | | | |
 
 狀態：todo · in-progress · done · blocked · skipped（站長指示）
 
@@ -61,6 +61,7 @@
   3. L-6：同上流程再跑一次確認可重現。
   不花 credits；Studio route 實測不計 download allowance，但請記錄 before/after。
 - [ ] **Task 6.2 站長決定**：(1) repo `romanticamaj/suno-toolkits` 是否公開——隱私權政策 URL `https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md` 私有會 404，審核直接退件；否則改 GitHub Pages 並同步改 listing/permissions 內的 URL。(2) CWS Dashboard 的發布者名稱與驗證 email（文件刻意不放 email）。(3) **listing 是否保留「Studio 下載路徑依 2026-09 實測不增加每月下載計數」這句**——Sonnet 政策審視認為這是全文風險最高的一句（可能被讀成鼓勵規避第三方額度）；建議從商店文案移除、保留在 repo docs。(4) D7：上架前跑一次真實下載讀 Doctor 的 wav-host；若 host 非 S3，manifest host_permissions 與 permissions.md 都要補。
+- [ ] **送審流程（Task 6.3）**：把 `extension/manifest.json` 的 version 改成 `1.0.0` → commit → `npm run release:ext`（要求 tree 乾淨、tag ext-v1.0.0 不存在）→ 記下印出的 SHA-256 → 上傳 `dist/wav-exporter-for-suno-1.0.0.zip` → 被接受後 `git tag ext-v1.0.0 && git push --tags` → 上架後把商店連結填進 README.md 的 `<!-- store link after publication -->`。
 - [ ] （可選，Task 6.1）換設計稿：覆蓋 `extension/icons/icon{16,32,48,128}.png` 與 `extension/store/promo-440x280.png`（測試只驗尺寸）；promo 目前無文字，用任意工具加文案後覆蓋。
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
