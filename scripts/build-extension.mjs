@@ -3,6 +3,7 @@
 //
 //   node scripts/build-extension.mjs --check           # verify only, creates nothing
 //   node scripts/build-extension.mjs                   # verify, then pack
+//   node scripts/build-extension.mjs --release         # pack only from a clean, untagged commit
 //   node scripts/build-extension.mjs --root <dir>      # operate on another copy (tests)
 //
 // Zero dependencies and no bundler, like the rest of this repo: what Chrome loads is
@@ -16,7 +17,9 @@
 // it must not depend on the same tool that produced the file.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 const PKG_NAME = 'wav-exporter-for-suno';
@@ -31,12 +34,28 @@ const EXPECTED_HOST_PERMISSIONS = ['https://suno.com/*', 'https://suno-data-uplo
 // of it is what lets the same files run under node:test and inside the service worker.
 const CORE_FORBIDDEN = ['node:', 'chrome.', 'window', 'document', 'fetch('];
 
+const toPosix = (rel) => rel.split(path.sep).join('/');
+
+// What lives under extension/ but must never reach a user or a reviewer's download:
+// store/** is listing material uploaded to the dashboard by hand, and the .md files are
+// internal notes (DESIGN.md, store/README.md). The privacy policy is a *URL* in the
+// listing, not a file in the package.
+function isPackaged(relPosix) {
+  if (relPosix.endsWith('.md')) return false;
+  if (relPosix === 'store' || relPosix.startsWith('store/')) return false;
+  return true;
+}
+
 function parseArgs(argv) {
-  const args = { check: false, root: 'extension' };
+  const args = { check: false, release: false, root: 'extension' };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--check') args.check = true;
-    else if (argv[i] === '--root') args.root = argv[++i];
-    else throw new Error(`unknown argument: ${argv[i]}`);
+    else if (argv[i] === '--release') args.release = true;
+    else if (argv[i] === '--root') {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith('--')) throw new Error('--root needs a directory');
+      args.root = v;
+    } else throw new Error(`unknown argument: ${argv[i]}`);
   }
   return args;
 }
@@ -44,7 +63,7 @@ function parseArgs(argv) {
 function walk(dir) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {
-    if (e.isFile()) out.push(path.relative(dir, path.join(e.parentPath, e.name)));
+    if (e.isFile()) out.push(toPosix(path.relative(dir, path.join(e.parentPath, e.name))));
   }
   return out.sort();
 }
@@ -52,6 +71,7 @@ function walk(dir) {
 function check(root) {
   const fail = [];
   const files = walk(root);
+  const packaged = files.filter(isPackaged);
 
   // (1) manifest parses and carries a plain three-part version — the Web Store rejects
   // anything else, and it is the name of the file we are about to write.
@@ -68,7 +88,7 @@ function check(root) {
 
   // (2) core purity.
   for (const rel of files) {
-    if (!rel.startsWith(`src${path.sep}core${path.sep}`) && !rel.startsWith('src/core/')) continue;
+    if (!rel.startsWith('src/core/')) continue;
     if (!/\.mjs$/.test(rel)) continue;
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
     for (const needle of CORE_FORBIDDEN) {
@@ -108,7 +128,7 @@ function check(root) {
     cmp('host_permissions', manifest.host_permissions, EXPECTED_HOST_PERMISSIONS);
   }
 
-  return { fail, files, manifest };
+  return { fail, files, packaged, manifest };
 }
 
 // Minimal zip reader: find the End Of Central Directory record, then walk the central
@@ -129,84 +149,158 @@ function listZipEntries(zipPath) {
   const names = [];
   for (let i = 0; i < count; i++) {
     if (buf.readUInt32LE(off) !== 0x02014b50) throw new Error(`${zipPath}: corrupt central directory`);
+    const flags = buf.readUInt16LE(off + 8);
     const nameLen = buf.readUInt16LE(off + 28);
     const extraLen = buf.readUInt16LE(off + 30);
     const commentLen = buf.readUInt16LE(off + 32);
-    names.push(buf.toString('utf8', off + 46, off + 46 + nameLen).replaceAll('\\', '/'));
+    const raw = buf.subarray(off + 46, off + 46 + nameLen);
+    // Bit 11 is the only thing in a zip that declares the name is UTF-8. Without it the
+    // name is CP437 by spec, and decoding it as UTF-8 would silently mangle any
+    // non-ASCII filename — so the two-way set comparison below would compare a name
+    // against a corrupted copy of itself and blame the wrong thing. Everything shipped
+    // here is ASCII, where the two encodings agree; this refuses the day that changes.
+    if (!(flags & 0x800) && raw.some((b) => b >= 0x80)) {
+      throw new Error(`${zipPath}: entry name is not ASCII and the archive does not flag UTF-8 names (bit 11)`);
+    }
+    names.push(raw.toString('utf8').replaceAll('\\', '/'));
     off += 46 + nameLen + extraLen + commentLen;
   }
   return names.sort();
 }
 
-function pack(root, version) {
+// A path, as a PowerShell single-quoted literal. Doubling is the only escape such a
+// literal has, and it is needed even under -EncodedCommand: the encoding stops the
+// *argv* from being re-split, but PowerShell still parses the script it decodes, where
+// a bare `'` in the middle of a path ends the string and makes the rest of it syntax.
+const psQuote = (s) => `'${s.replaceAll("'", "''")}'`;
+
+// Windows: -EncodedCommand takes the whole script as base64 UTF-16LE, so nothing in a
+// path is re-parsed on the way in by cmd's own quoting rules.
+function powershellEncoded(script) {
+  const exe = fs.existsSync(`${process.env.ProgramFiles}\\PowerShell\\7\\pwsh.exe`) ? 'pwsh' : 'powershell';
+  return spawnSync(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+// Pack from a staging copy rather than from extension/ itself. Neither Compress-Archive
+// nor `zip -r` has a usable exclude, and the alternative — passing a 30-item file list on
+// a command line — hits Windows' length limit and loses the directory structure. Copying
+// the packaged files into a temp tree first makes both platforms take the same path and
+// makes the archive's contents a set we constructed, not a set we filtered afterwards.
+function pack(root, version, packaged) {
   const distDir = path.resolve('dist');
   fs.mkdirSync(distDir, { recursive: true });
   const zipPath = path.join(distDir, `${PKG_NAME}-${version}.zip`);
   fs.rmSync(zipPath, { force: true });
 
   const absRoot = path.resolve(root);
-  let res;
-  if (process.platform === 'win32') {
-    // -Path <root>\* (not <root>) is what puts manifest.json at the zip root instead of
-    // nesting everything under a folder. -Force overwrites; -Recurse is implied by the
-    // wildcard. Empty directories are dropped and hidden files are skipped by the
-    // wildcard — neither matters here, and listZipEntries below proves it.
-    const ps = fs.existsSync(process.env.ProgramFiles + '\\PowerShell\\7\\pwsh.exe') ? 'pwsh' : 'powershell';
-    res = spawnSync(
-      ps,
-      ['-NoProfile', '-NonInteractive', '-Command', `Compress-Archive -Path '${absRoot}\\*' -DestinationPath '${zipPath}' -Force`],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-  } else {
-    // cwd = the extension dir so the stored paths are relative to it, same as above.
-    res = spawnSync('zip', ['-r', '-X', zipPath, '.'], { cwd: absRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-pack-'));
+  try {
+    for (const rel of packaged) {
+      const dest = path.join(stage, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(path.join(absRoot, rel), dest);
+    }
+
+    let res;
+    if (process.platform === 'win32') {
+      // -Path <stage>\* (not <stage>) is what puts manifest.json at the zip root instead
+      // of nesting everything under a folder. -Force overwrites; -Recurse is implied.
+      res = powershellEncoded(`Compress-Archive -Path ${psQuote(stage + '\\*')} -DestinationPath ${psQuote(zipPath)} -Force`);
+    } else {
+      // cwd = the staging dir so the stored paths are relative to it, same as above.
+      res = spawnSync('zip', ['-r', '-X', zipPath, '.'], { cwd: stage, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    }
+    if (res.error) throw new Error(`zip tool failed to start: ${res.error.message}`);
+    if (res.status !== 0) throw new Error(`zip tool exited ${res.status}: ${res.stderr || res.stdout}`);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
   }
-  if (res.error) throw new Error(`zip tool failed to start: ${res.error.message}`);
-  if (res.status !== 0) throw new Error(`zip tool exited ${res.status}: ${res.stderr || res.stdout}`);
 
   return zipPath;
 }
 
-function assertZipShape(entries) {
+// Two-way. "Contains no test/" catches a stray file; only the set equality catches the
+// quieter failure in the other direction — a source file the zip tool dropped, which
+// ships an extension that installs and then breaks on a path nobody clicked before review.
+function assertZipShape(entries, expected) {
   const fail = [];
-  if (!entries.includes('manifest.json')) fail.push('zip: manifest.json is not at the archive root');
+  const have = new Set(entries);
+  const want = new Set(expected);
+  for (const e of expected) if (!have.has(e)) fail.push(`zip: missing ${e} — it is in the source tree but not in the archive`);
+  for (const e of entries) if (!want.has(e)) fail.push(`zip: unexpected ${e} — not in the packaged file set`);
+
+  if (!have.has('manifest.json')) fail.push('zip: manifest.json is not at the archive root');
   for (const e of entries) {
     const segs = e.split('/');
     if (segs.includes('.DS_Store')) fail.push(`zip: contains ${e} (.DS_Store)`);
     if (segs.includes('test') || segs.includes('node_modules')) fail.push(`zip: contains ${e}`);
     if (/\.test\.mjs$/.test(e)) fail.push(`zip: contains ${e} (test file)`);
-    // Icons are the only images that belong in the package. Everything under store/ is
-    // listing material — the screenshots and the promo tile are uploaded to the Web Store
-    // by hand, never shipped to a user — so it is tolerated here rather than named as a
-    // stray; Task 6.3 drops the whole directory out of the archive.
-    if (/\.png$/i.test(e) && !e.startsWith('icons/') && !e.startsWith('store/')) {
-      fail.push(`zip: stray PNG ${e} — extension images belong in icons/`);
-    }
+    if (/\.md$/i.test(e)) fail.push(`zip: contains ${e} — internal docs must not ship`);
+    if (e === 'store' || e.startsWith('store/')) fail.push(`zip: contains ${e} — store/ is listing material, uploaded by hand`);
+    // Icons are the only images that belong in the package.
+    if (/\.png$/i.test(e) && !e.startsWith('icons/')) fail.push(`zip: stray PNG ${e} — extension images belong in icons/`);
   }
   return fail;
 }
 
+function git(...args) {
+  const res = spawnSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  if (res.error) throw new Error(`git failed to start: ${res.error.message}`);
+  if (res.status !== 0) throw new Error(`git ${args.join(' ')} exited ${res.status}: ${(res.stderr || res.stdout).trim()}`);
+  return res.stdout;
+}
+
+// A release .zip that cannot be traced back to one commit is worthless: the Web Store keeps
+// it forever, and "which source is this" has no answer. So the gate is mechanical — clean
+// tree, unused version — and the SHA-256 is printed for P-12. Tagging stays manual on
+// purpose: pushing a tag is the site owner's decision, not a side effect of building.
+function releaseGate(version) {
+  const dirty = git('status', '--porcelain').trim();
+  if (dirty) {
+    console.error('FAIL  working tree is dirty — a release zip must come from a commit you can point at:');
+    for (const line of dirty.split(/\r?\n/)) console.error(`      ${line}`);
+    process.exit(1);
+  }
+  const tag = `ext-v${version}`;
+  if (git('tag', '-l', tag).trim()) {
+    console.error(`FAIL  tag ${tag} already exists; bump manifest.version before releasing again`);
+    process.exit(1);
+  }
+  return tag;
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
-  const { fail, files, manifest } = check(args.root);
+  const { fail, files, packaged, manifest } = check(args.root);
   if (fail.length) {
     for (const f of fail) console.error(`FAIL  ${f}`);
     process.exit(1);
   }
-  console.log(`check OK (${files.length} files)`);
+  console.log(`check OK (${files.length} files, ${packaged.length} packaged)`);
   if (args.check) return;
 
-  const zipPath = pack(args.root, manifest.version);
+  const tag = args.release ? releaseGate(manifest.version) : null;
+
+  const zipPath = pack(args.root, manifest.version, packaged);
   const entries = listZipEntries(zipPath);
   console.log(`\n${path.relative(process.cwd(), zipPath)} — ${entries.length} entries:`);
   for (const e of entries) console.log(`  ${e}`);
 
-  const zipFail = assertZipShape(entries);
+  const zipFail = assertZipShape(entries, packaged);
   if (zipFail.length) {
     for (const f of zipFail) console.error(`FAIL  ${f}`);
     process.exit(1);
   }
   console.log(`\npack OK (${(fs.statSync(zipPath).size / 1024).toFixed(1)} KiB)`);
+
+  if (tag) {
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
+    console.log(`SHA-256 ${sha}`);
+    console.log(`\nnext: git tag ${tag} && git push --tags`);
+  }
 }
 
 try {

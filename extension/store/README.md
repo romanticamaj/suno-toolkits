@@ -1,8 +1,10 @@
 # Web Store listing assets
 
 Everything in this directory is **listing material only**. It is uploaded to the Chrome Web Store
-dashboard by hand; none of it is shipped to a user, and Task 6.3 drops the whole directory out of
-the packaged `.zip`.
+dashboard by hand; none of it is shipped to a user. `scripts/build-extension.mjs` excludes this
+whole directory — and every `.md` under `extension/` — from the packaged `.zip`, and asserts the
+archive's contents against that set in both directions, so neither a stray doc nor a dropped
+source file can reach a reviewer unnoticed.
 
 | File | What it is |
 |---|---|
@@ -39,8 +41,13 @@ short description fit Chrome's silent 45- and 132-character truncation.
 
 The developer account costs a one-time registration fee, paid by the site owner. Once that exists:
 
-1. **Package.** `npm run build:ext` (Task 6.3) produces the `.zip`. It refuses to build if any of
-   the shipped-code promises is broken, so a clean build is also the last review check.
+1. **Package.** Decide the launch version first — set `version` in `extension/manifest.json` to
+   `1.0.0` (it sits at `0.1.0` while unreleased) — then run `npm run release:ext`. That refuses to
+   build if any shipped-code promise is broken, if the working tree is dirty, or if `ext-v<version>`
+   already exists, so a clean build is also the last review check. Keep the printed **SHA-256**: it
+   is what ties the uploaded file to the commit. After the upload is accepted, run the
+   `git tag ext-v<version> && git push --tags` the script prints. (`npm run build:ext` does the same
+   packaging with no git gate, for trying things out.)
 2. **New item → upload the `.zip`.** Draft it first; nothing is submitted until the last step.
 3. **Store listing.** Paste from `listing.en.md` into the default (English) listing: name, short
    description, detailed description, category *Productivity*. Then add the 繁體中文 locale and

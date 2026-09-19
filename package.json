@@ -7,12 +7,13 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
-    "test:e2e": "node --test \"test/e2e/**/*.e2e.mjs\"",
+    "test:e2e": "node --test --test-concurrency=3 \"test/e2e/**/*.e2e.mjs\"",
     "submit": "node skills/suno-submit/scripts/submit.mjs",
     "queue": "node skills/suno-submit/scripts/queue.mjs",
     "download": "node skills/suno-download/scripts/download.mjs",
     "build:ext": "node scripts/build-extension.mjs",
     "check:ext": "node scripts/build-extension.mjs --check",
+    "release:ext": "node scripts/build-extension.mjs --release",
     "postinstall-hint": "echo 'Run: npx playwright install chrome'"
   },
   "dependencies": {

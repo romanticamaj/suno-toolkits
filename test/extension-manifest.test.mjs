@@ -111,15 +111,19 @@ test('content scripts stay small, classic, and silent about the token', () => {
 // enforced at packaging time — the moment a .zip is about to leave this machine. These
 // tests exercise the gate itself: a gate that never says no is not a gate.
 //
-// Only --check is exercised here. Full packaging spawns PowerShell and writes dist/,
-// which is too slow and too side-effecting for a unit suite; it is verified by hand.
-function runBuild(args) {
+// Absolute, because the packaging tests further down run the script from a throwaway
+// git repo as cwd — `dist/` is written relative to cwd, which is how they keep the
+// real checkout clean.
+const BUILD_SCRIPT = path.resolve('scripts/build-extension.mjs');
+
+function runBuild(args, opts = {}) {
   try {
     return {
       status: 0,
-      out: execFileSync(process.execPath, ['scripts/build-extension.mjs', ...args], {
+      out: execFileSync(process.execPath, [BUILD_SCRIPT, ...args], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
+        ...opts,
       }),
     };
   } catch (e) {
@@ -285,4 +289,149 @@ test('store: listing name and short description fit the Web Store limits, in bot
     assert.ok(summary.length > 0 && summary.length <= 132, `${f} summary is ${summary.length} chars`);
   }
   assert.equal(listingField('listing.en.md', 'name'), 'WAV Exporter for Suno');
+});
+
+// ---------------------------------------------------------------------------
+// U-30 / P-9 / P-12: real packaging.
+//
+// Everything below actually builds a .zip — it spawns PowerShell (or `zip`) and, for
+// --release, a handful of `git` processes, so each test here costs a second or two
+// rather than a millisecond. That is deliberate and it is kept to one block: the .zip
+// is the only artifact of this repo that gets signed and handed to strangers, and the
+// two things that can go wrong with it — shipping a file that should not ship, and
+// shipping a build nobody can trace back to a commit — are invisible in every faster
+// test. Each of these runs in its own throwaway git repo with its own cwd, so the real
+// checkout is never made dirty and never has a tag written into it.
+// ---------------------------------------------------------------------------
+
+/** The files that belong in the package: everything under extension/ except internal docs. */
+function expectedPackagedEntries() {
+  const out = [];
+  for (const rel of fs.readdirSync('extension', { recursive: true })) {
+    const p = path.join('extension', rel);
+    if (!fs.statSync(p).isFile()) continue;
+    const posix = rel.split(path.sep).join('/');
+    if (posix.endsWith('.md') || posix.startsWith('store/')) continue;
+    out.push(posix);
+  }
+  return out.sort();
+}
+
+/** Pulls the `  <entry>` lines the script prints between its header and the trailing summary. */
+function parseEntries(out) {
+  return out
+    .split(/\r?\n/)
+    .filter((l) => /^ {2}\S/.test(l))
+    .map((l) => l.trim())
+    .sort();
+}
+
+/** A throwaway git repo with extension/ committed into it, so --release sees a clean tree. */
+function makeTmpRepo(prefix = 'ext-rel-') {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'Test');
+  fs.cpSync('extension', path.join(dir, 'extension'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'dist/\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'seed');
+  return { dir, git, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+const MANIFEST_VERSION = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')).version;
+
+// The count a human reads off a --check run is the promise about what ships. Printing only
+// "40 files" hid the fact that a third of them were internal docs that must never be in the
+// package, so the packaged number is now printed too — and pinned here against an independent
+// walk of the tree rather than against a literal that would need editing on every new file.
+test('build-extension --check reports how many files ship, excluding the internal docs', () => {
+  const r = runBuild(['--check']);
+  assert.equal(r.status, 0, r.out);
+  const m = r.out.match(/check OK \((\d+) files, (\d+) packaged\)/);
+  assert.ok(m, `unexpected --check output: ${r.out}`);
+  assert.equal(Number(m[2]), expectedPackagedEntries().length);
+  assert.ok(Number(m[1]) > Number(m[2]), 'the docs must be counted as present but not packaged');
+});
+
+// `--root` with nothing after it used to walk `undefined` and die inside fs with a stack
+// trace about a path that the caller never typed.
+test('build-extension --root with no directory after it says so instead of crashing', () => {
+  const r = runBuild(['--check', '--root']);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /--root needs a directory/);
+});
+
+// U-30. A .zip built from a dirty tree cannot be reproduced from any commit, so the version
+// a user installs would correspond to no source anybody can read.
+test('build-extension --release refuses a dirty working tree, and names what is dirty', () => {
+  const repo = makeTmpRepo();
+  try {
+    fs.writeFileSync(path.join(repo.dir, 'scratch.txt'), 'uncommitted\n');
+    const r = runBuild(['--release'], { cwd: repo.dir });
+    assert.equal(r.status, 1);
+    assert.match(r.out, /dirty/);
+    assert.match(r.out, /scratch\.txt/);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+// Two different .zips under one version number is the failure P-12 exists to prevent: the
+// SHA-256 recorded against `ext-v<version>` would no longer identify what was uploaded.
+test('build-extension --release refuses a version that already has a tag', () => {
+  const repo = makeTmpRepo();
+  try {
+    repo.git('tag', `ext-v${MANIFEST_VERSION}`);
+    const r = runBuild(['--release'], { cwd: repo.dir });
+    assert.equal(r.status, 1);
+    assert.match(r.out, /already exists/);
+    assert.match(r.out, /bump/);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+// P-9 + P-12. The zip's contents are asserted in both directions on purpose: "contains no
+// test/" catches a stray file, but only "equals the expected set" catches the opposite and
+// much quieter failure — a source file silently dropped from the package, which ships an
+// extension that loads and then breaks on a code path nobody clicked before review.
+test('build-extension --release packs exactly the shipped files and prints a SHA-256', () => {
+  const repo = makeTmpRepo();
+  try {
+    const r = runBuild(['--release'], { cwd: repo.dir });
+    assert.equal(r.status, 0, r.out);
+
+    const zipPath = path.join(repo.dir, 'dist', `wav-exporter-for-suno-${MANIFEST_VERSION}.zip`);
+    assert.ok(fs.existsSync(zipPath), `${zipPath} was not written`);
+
+    assert.deepEqual(parseEntries(r.out), expectedPackagedEntries());
+    for (const e of parseEntries(r.out)) {
+      assert.ok(!e.endsWith('.md'), `${e} is an internal doc and must not ship`);
+      assert.ok(!e.startsWith('store/'), `${e} is listing material and must not ship`);
+    }
+
+    const sha = r.out.match(/SHA-256\s+([0-9a-f]{64})/);
+    assert.ok(sha, `no SHA-256 in --release output: ${r.out}`);
+    assert.match(r.out, new RegExp(`git tag ext-v${MANIFEST_VERSION.replaceAll('.', '\\.')}`));
+  } finally {
+    repo.cleanup();
+  }
+});
+
+// Windows packs through PowerShell, and a path is interpolated into the command it runs. A
+// single quote in that path used to end the string argument early: on a machine whose temp
+// directory sits under a name like `D'Angelo`, the build failed with a PowerShell parse error
+// that pointed at nothing recognisable. Skipped off Windows, where no PowerShell is involved.
+test("build-extension packs correctly from a path containing a single quote", { skip: process.platform !== 'win32' }, () => {
+  const repo = makeTmpRepo("ext-q'uote-");
+  try {
+    assert.ok(repo.dir.includes("'"), `tmp dir ${repo.dir} has no quote to test`);
+    const r = runBuild(['--root', path.join(repo.dir, 'extension')], { cwd: repo.dir });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(parseEntries(r.out), expectedPackagedEntries());
+  } finally {
+    repo.cleanup();
+  }
 });

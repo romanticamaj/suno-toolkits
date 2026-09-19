@@ -61,6 +61,29 @@ credits. Re-running `download.mjs` skips files already on disk that pass the siz
 
 Input is a `prompts.json` (or a folder of them). Schema and full workflow detail live in each skill's `SKILL.md`.
 
+## Extension
+
+`suno-download` also ships as a **Chrome extension** — the same downloader, for people who want
+the WAVs without installing Node, a plugin or Claude Code. It is the second delivery form of one
+feature, not a second product: the selection, naming, WAV-resolution and allowance logic in
+`extension/src/core/` is the same logic the skill runs, and it does the same thing — pick a
+workspace, download every take as lossless WAV with a metadata sidecar.
+
+Install it either way:
+
+- **Chrome Web Store** — <!-- store link after publication -->
+- **Load unpacked** — `chrome://extensions` → turn on **Developer mode** → **Load unpacked** →
+  select the `extension/` folder of this repo.
+
+Then: open the extension, pick a workspace, click Download. It opens one `suno.com` tab to borrow
+your existing sign-in; nothing is sent anywhere else and nothing is stored off your machine.
+
+A **paid Suno plan is required** — WAV export is a paid feature of Suno itself, and this cannot
+change that. Privacy policy:
+[`extension/store/privacy-policy.md`](https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md).
+
+*Not affiliated with, endorsed by, or sponsored by Suno, Inc.*
+
 ## How it works
 
 Suno has no public API; everything here calls its internal `studio-api` from a logged-in browser tab (auth via the page's Clerk token, which never leaves the browser — `lib/session.mjs` at the repo root — shared by both skills — runs each call inside the page). API calls are concurrency-capped with `429` backoff.
@@ -90,6 +113,27 @@ npm run test:e2e                  # loads the unpacked extension in headless Chr
 The E2E suite runs the extension against a mocked `suno.com`, studio-api and WAV host, so it never
 spends a download from your account. Branded Chrome and the headless shell both refuse
 `--load-extension`, which is why `playwright install chromium` is a separate step.
+
+`test:e2e` pins `--test-concurrency=3`. Node's default is one worker per core, and each E2E test
+launches its own Chrome — on a 24-core machine that oversubscribes badly enough that a test times
+out rather than fails (measured: 18s at 3, 41s serial, and a spurious 122s timeout at the default).
+Use `--test-concurrency=1` on a loaded or single-core CI runner; it is slower but never flakes.
+
+Packaging the extension:
+
+```
+npm run check:ext     # verify only — manifest, permissions, core purity, locales. Creates nothing
+npm run build:ext     # ...then write dist/wav-exporter-for-suno-<version>.zip
+npm run release:ext   # ...but only from a clean tree whose version has no ext-v tag yet; prints SHA-256
+```
+
+The zip holds exactly the files Chrome loads: `extension/store/**` and every `.md` are listing
+material and internal notes, so they are excluded, and the build fails if the archive's contents
+differ from that set in *either* direction. `release:ext` does not tag anything — it prints the
+`git tag ext-v<version> && git push --tags` for you to run once the upload is accepted.
+
+**Before submitting to the Web Store**, set `extension/manifest.json`'s `version` to `1.0.0` and
+run `npm run release:ext`; record the printed SHA-256 against the tag.
 
 ## License
 
