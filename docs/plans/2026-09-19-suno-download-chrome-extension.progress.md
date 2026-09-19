@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T09:10:29.979Z
+更新：2026-09-19T09:24:49.021Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -8,8 +8,8 @@
 | 0.2 | done | 1 | 1118c2e | opus ✓ / sonnet ✓ | ffprobe 複驗 make-wav 產物 OK |
 | 0.3 | done | 2 | a0dffab, 77fec62 | opus ✓ / sonnet ✓ | live-pending: L-2 dry-run 比對待站長；第 2 輪修 tripwire 重讀不可讀→明確停（舊版靠 NaN 意外停）；plugin.json 0.10.0 涵蓋整個 task |
 | 1.1 | done | 1 | afa46c0 | opus ✓ / sonnet ✓ | Playwright headless 載入零錯誤；sw.js 改用 runtime.getContexts（見已回填） |
-| 1.2 | in-progress | 1 | | | |
-| 1.3 | todo | | | | |
+| 1.2 | done | 1 | 7a111b6 | opus ✓ / sonnet ✓ | zip 19 entries、解壓 headless 可載入 |
+| 1.3 | in-progress | 1 | | | |
 | 2.1 | todo | | | | |
 | 2.2 | todo | | | | |
 | 2.3 | todo | | | | |
@@ -56,6 +56,8 @@
 - Task 3.4（引擎）：tripwire 重讀 billing 若 current_period_downloads_used 非 number → 視為不可讀，停批次並明示；!now（HTTP 錯）維持不視為證據。
 - 測試強化（可併入 3.5 或 5.2）：checkWavSize 上界 1.05 尚無測試；readEmbeddedId 的奇數 pad byte 需 make-wav 產生奇數長度 top-level chunk 才能釘住。
 - Task 2.1：test/extension-manifest.test.mjs 的「extension/ 零 http(s):// 字串」守門目前只排除 manifest.json；cs-bridge.js 會含 https://studio-api-prod.suno.com，需把例外放寬為「manifest.json + cs-bridge.js（或一個明確列名的 constants 檔）」，不要刪掉這條測試。
+- Task 1.3（E2E harness）：Playwright 載入 unpacked extension 必須 channel:'chromium' + ignoreDefaultArgs:['--disable-extensions']；品牌 Chrome 151 與 headless shell 都拒絕 --load-extension。headless:true 可用。
+- Task 6.3（打包）：build-extension.mjs 的 assertZipShape 應加「check() 走訪到的檔案集合 == zip entries」雙向比對（目前只斷言不該有什麼）；--root 缺值要給清楚錯誤；zip entry 名解碼應看 general-purpose bit 11；Windows 分支 -Command 字串內插對含單引號路徑不安全（改用 '' 跳脫或 -EncodedCommand）。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
