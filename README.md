@@ -11,7 +11,7 @@ Because the script, not the model, is the thing that breaks when Suno redesigns 
 | Skill | Does |
 |-------|------|
 | **`suno-submit`** | Batch-submits a folder of `prompts.json` — creates the workspace, fills Suno's Advanced create form per prompt (style, lyrics, exclude, model, Weirdness/Style Influence), clicks Create. Runs as a **single Playwright script** by default; falls back to a model-driven Claude in Chrome loop. `--only` submits a subset. |
-| **`suno-download`** | Downloads a whole workspace as lossless WAV (48kHz/16-bit/stereo) plus a full-metadata sidecar JSON per track. Also a **single Playwright script** on the same profile: waits for rendering clips, verifies every file's size against its duration, resumes partial runs. `--only` for a subset. |
+| **`suno-download`** | Downloads a whole workspace as lossless WAV (48kHz/16-bit/stereo) plus a full-metadata sidecar JSON per track. Also a **single Playwright script** on the same profile: waits for rendering clips, verifies every file's size against its duration, resumes partial runs. `--only` for a subset. Also ships as a **Chrome extension** for use without Node or Claude Code — see [Extension](#extension). |
 
 ## Install
 
@@ -20,10 +20,14 @@ Because the script, not the model, is the thing that breaks when Suno redesigns 
 /plugin install suno-toolkits@romanticamaj
 ```
 
+Downloading is also available as a standalone Chrome extension, with no Node and no Claude Code —
+see [Extension](#extension) below.
+
 ## Requirements
 
 - **Google Chrome** installed, and a **paid Suno plan** (WAV export and v5/v5.5 need it)
 - `npm install && npx playwright install chrome` once, then one manual Suno sign-in on first run — both skills share that profile
+- For the Chrome extension instead: **Chrome 122 or newer**, and the same paid Suno plan. Nothing else — no Node, no plugin
 - Only for the fallback (model-driven) paths: the **Claude extension** in Chrome, Claude Code started with **`claude --chrome`**, and that Chrome logged in to suno.com
 
 ## Usage

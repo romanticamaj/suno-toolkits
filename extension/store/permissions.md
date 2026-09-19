@@ -43,7 +43,8 @@ Suno:
 
 The calls made are: list the user's workspaces and songs, start the WAV render for the songs the
 user selected, fetch the download link for each finished WAV, and read the account's plan and
-remaining download allowance so a batch larger than the allowance can be refused.
+remaining download allowance so that, on the counted (legacy) download route, a batch larger than
+the allowance can be refused.
 
 The extension also uses this host to find an open suno.com tab, or open one, because a content
 script needs a page to run in.
@@ -82,7 +83,7 @@ check before a `.zip` is produced.
 |---|---|---|
 | Personally identifiable information | **No** | Never read, never stored, never transmitted. |
 | Health information | **No** | — |
-| Financial and payment information | **No** | The extension reads the account's remaining download allowance from Suno's own API in order to display it and to refuse an oversized batch. It is read in memory for that check, is not stored, and is not transmitted anywhere. No payment details are accessed. |
+| Financial and payment information | **No** | The extension reads the account's remaining download allowance from Suno's own API in order to display it and, on the counted (legacy) download route, to refuse an oversized batch. It is read in memory for that check, is not stored, and is not transmitted anywhere. No payment details are accessed. |
 | Authentication information | **No** | The extension uses the session the user is *already* signed in with on suno.com. A session token is requested from the page for each API call and held in memory for the duration of that call only. It is never stored, never logged, and never sent anywhere but Suno's own API. |
 | Personal communications | **No** | — |
 | Location | **No** | — |
@@ -113,6 +114,8 @@ Short answers, in case the review comes back with a question:
   songs or obtain their download links.
 - **Does it circumvent anything?** No. It calls Suno's documented endpoints with the user's own
   credentials, and it has no "force" or "bypass" option of any kind. It reads the account's
-  download allowance and refuses to start a batch larger than what remains.
+  download allowance and, on the counted (legacy) download route, refuses to start a batch larger
+  than what remains; on the Studio route it re-reads that counter as the first files land and stops
+  the run if it moves.
 - **Does the data leave the machine?** No. Requests go to Suno and nowhere else; the files land in
   a folder the user selected through Chrome's own folder picker.

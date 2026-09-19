@@ -251,7 +251,43 @@ test('store: permissions.md justifies every permission the manifest declares', (
   const m = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8'));
   const doc = storeDoc('permissions.md');
   for (const p of [...m.permissions, ...m.host_permissions]) {
-    assert.ok(doc.includes('## `' + p + '`'), `permissions.md has no "## \`${p}\`" section`);
+    // A *heading*, not a substring: `## \`storage\`` appearing inside a sentence is not a
+    // justification section. `#{2,3}` because the permissions sit one level under
+    // "## Permission justifications", and that nesting is free to change.
+    const heading = new RegExp(String.raw`^#{2,3} \x60${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60\s*$`, 'm');
+    assert.match(doc, heading, `permissions.md has no "## \`${p}\`" heading`);
+  }
+});
+
+/**
+ * Splits a doc into the units the allowance test reasons over: a table row is its own unit,
+ * anything else is a blank-line-separated paragraph with its wrapping undone. Line-by-line
+ * would miss the common case where "refuse" and "allowance" land on two different lines of
+ * one wrapped sentence, and the check would then pass by accident.
+ */
+function copyUnits(text) {
+  const units = [];
+  for (const block of text.split(/\r?\n\s*\r?\n/)) {
+    const lines = block.split(/\r?\n/);
+    if (lines.some((l) => l.trimStart().startsWith('|'))) units.push(...lines);
+    else units.push(lines.join(' '));
+  }
+  return units;
+}
+
+// §0 principle 1 (the official billing path) is only half the story, and the half that is easy
+// to overstate. `quotaGuard` guards the **legacy** route alone — on the Studio route there is no
+// allowance to subtract from, so nothing is refused there; the tripwire watches the counter
+// instead. Store copy that says "refuses a batch larger than your allowance" without naming the
+// route promises a safety net that does not exist where most users will actually be, which is
+// exactly the kind of sentence a reviewer quotes back. So: every sentence that pairs a refusal
+// with an allowance must name the route it is talking about.
+test('store: every "refuses an oversized batch" sentence says it is the counted legacy route', () => {
+  for (const n of STORE_DOCS) {
+    for (const unit of copyUnits(storeDoc(n))) {
+      if (!/refus|拒絕/i.test(unit) || !/allowance|額度/i.test(unit)) continue;
+      assert.match(unit, /legacy|counted|計數/i, `${n}: unqualified allowance refusal — ${unit.trim()}`);
+    }
   }
 });
 

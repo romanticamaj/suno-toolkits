@@ -39,11 +39,11 @@ The token is used only to call Suno's API on your behalf, for these four things:
 2. start the WAV render for the songs you selected,
 3. obtain the download link Suno issues for each finished WAV,
 4. read your account's plan and download allowance (`/api/billing/info/`), so the extension can
-   tell you which download route applies and refuse to start a batch larger than your remaining
-   allowance.
+   tell you which download route applies and, on the counted (legacy) route, refuse to start a
+   batch larger than your remaining allowance.
 
-The extension does not create, modify, delete, publish or share anything in your Suno account, and
-it does not read anyone else's content.
+The extension does not create, modify or delete any song, playlist or post in your Suno account,
+and it does not read anyone else's content.
 
 ## A suno.com tab
 
@@ -162,10 +162,10 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 1. 列出你的工作區與其中的歌曲，
 2. 為你勾選的歌曲啟動 WAV 轉檔，
 3. 取得 Suno 為每個完成的 WAV 簽發的下載連結，
-4. 讀取你的方案與下載額度（`/api/billing/info/`），以便告訴你目前適用哪條下載路徑，並在批次超過剩餘
-   額度時拒絕開始。
+4. 讀取你的方案與下載額度（`/api/billing/info/`），以便告訴你目前適用哪條下載路徑，並在會計數的
+   legacy 路徑上，於批次超過剩餘額度時拒絕開始。
 
-擴充功能不會在你的 Suno 帳號中建立、修改、刪除、發布或分享任何內容，也不會讀取其他人的內容。
+擴充功能不會在你的 Suno 帳號中建立、修改或刪除任何歌曲、播放清單或貼文，也不會讀取其他人的內容。
 
 ## 一個 suno.com 分頁
 

@@ -24,7 +24,7 @@ section in `permissions.md`, that neither listing implies Suno endorses this or 
 are without limit, that the policy names the real storage and the real hosts, and that the name and
 short description fit Chrome's silent 45- and 132-character truncation.
 
-## Two things the site owner has to decide before submitting
+## Three things the site owner has to decide before submitting
 
 1. **Is the repository public?** The privacy policy URL
    (`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`)
@@ -36,6 +36,15 @@ short description fit Chrome's silent 45- and 132-character truncation.
    verified publisher, an email address. Neither is written into these files: the policy points at
    GitHub issues on purpose, so that no personal email ends up in a document that is public
    forever. Decide what the dashboard shows.
+3. **Does the "Studio route did not increase the counter" sentence stay in the listing?** Both
+   `listing.en.md` and `listing.zh_TW.md` carry it, hedged as a September 2026 measurement rather
+   than a promise. The risk is not that it is untrue — it is that a reviewer can read it as the
+   selling point, i.e. as advice on getting around a third party's download quota, which is the
+   reading that costs a rejection and is awkward to argue out of afterwards. The listing loses
+   little without it: what a user needs to know is that WAV export needs a paid plan and that the
+   extension never forces anything. **Suggested: remove it from both listings and keep it where it
+   belongs**, in `docs/2026-09-suno-download-limits.md`. Not decided here — the sentence is still
+   in both files.
 
 ## Submitting
 
@@ -57,7 +66,10 @@ The developer account costs a one-time registration fee, paid by the site owner.
    offers a 1400×560 marquee tile; it is optional and there is none here.
 5. **Privacy practices.** Paste the single-purpose sentence and the per-permission justifications
    from `permissions.md`, answer *No* to remote code, and fill the data-usage questions with the
-   table in the same file. Tick the three certifications.
+   table in the same file. Tick the three certifications. **Delete the `To verify before submission
+   (D7)` blockquote from the S3 justification before pasting** — it is a note to yourself about an
+   open check, and a reviewer reads "has not been re-checked" as an admission that the extension
+   may talk to a host it did not declare.
 6. **Privacy policy URL.** The URL above, once decision 1 is settled.
 7. **Submit for review, then wait.** Allow a week. A first submission from a new developer account
    is slower than an update, and a permission that looks unusual buys a round of questions —

@@ -1,7 +1,7 @@
 ---
 name: suno-download
 description: Download a Suno workspace as lossless WAV + full-metadata sidecar JSON by running scripts/download.mjs. Use when the user wants to download Suno songs, export a workspace, fetch WAV files, grab generated tracks, or invokes "/suno-download". Do NOT drive the browser turn by turn - launch the script, which resolves the workspace, waits for rendering clips, converts, downloads with size verification, writes sidecars and _download_result.json in one process. Shares the persistent Chrome profile (and one-time --login) with suno-submit. A model-driven Claude in Chrome loop remains as the documented fallback in references/path-b.md.
-version: 2.7.0
+version: 2.8.0
 ---
 
 # Suno Download
@@ -169,3 +169,6 @@ duration, ok, size | error, skippedByTripwire? }] }`.
   billing/quota, poll reading), imported by `scripts/download.mjs` through
   `<repo>/lib/download-core.mjs` and loaded verbatim by the Chrome extension, so the two can
   never name or verify the same clip differently.
+- A user who would rather click than type has the same downloader as a **Chrome extension**
+  (`<repo>/extension/`, see the *Extension* section of the repo README) — no Node, no plugin.
+  It is an alternative for the user, not for you: when this skill is invoked, run the script.

@@ -52,7 +52,9 @@ Before you install, two honest notes:
 
 - **Exporting WAV requires a Suno plan that includes WAV downloads.** This extension cannot grant,
   extend or work around what your plan allows, and it has no "force" or "bypass" option of any
-  kind. It reads your remaining download allowance and refuses to start a batch larger than it.
+  kind. On the counted (legacy) download route it reads your remaining allowance and refuses to
+  start a batch larger than it; on the Studio route, where there is no per-download counter to
+  subtract from, it watches that counter instead and stops the run if it ever moves.
 - **On the Studio download route, as measured in September 2026, exports did not increase the
   account's monthly download counter.** That is an observation of how Suno behaved on one account
   at one point in time, not a promise about how it will behave for you. The extension re-reads the
