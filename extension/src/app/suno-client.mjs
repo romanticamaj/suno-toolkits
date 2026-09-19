@@ -35,6 +35,7 @@ export class SunoClient {
   #tabId = null;
   #seq = 0;
   #pending = new Map();
+  #bridgeVersion = null;
 
   constructor({ chrome, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} } = {}) {
     this.#chrome = chrome;
@@ -44,6 +45,18 @@ export class SunoClient {
 
   get tabId() {
     return this.#tabId;
+  }
+
+  /**
+   * The version the content script reported in its ping reply, or null before the first one.
+   *
+   * It is not the manifest's version, and the difference is the point: after an extension update
+   * an already-open suno.com tab keeps running the PREVIOUS build's content script until it is
+   * reloaded. Doctor shows this number so that failure reads as "reload the tab" rather than as
+   * "Suno changed something".
+   */
+  get bridgeVersion() {
+    return this.#bridgeVersion;
   }
 
   /**
@@ -99,8 +112,22 @@ export class SunoClient {
     return msg.result;
   }
 
-  /** `api` with studio-api's 429 backoff (2 s → 30 s). Use this for anything in a loop or a pool. */
-  apiRetry(path, init) {
+  /**
+   * `api` with studio-api's 429 backoff (2 s → 30 s), plus ONE immediate retry on a 401.
+   *
+   * The 401 retry is here rather than in the engine because the reason for it belongs to this
+   * layer: the bridge asks Clerk for a token on every single call and caches nothing, and a Clerk
+   * token lives about a minute. So the overwhelmingly common 401 in a twenty-minute batch is one
+   * that aged out between two calls, and asking again — which mints a fresh one — simply works.
+   * Retrying once costs a round trip; not retrying costs the rest of the run. Once, not in a
+   * loop: against a genuinely signed-out session an unbounded retry is an infinite spinner.
+   *
+   * No backoff on that retry: a 401 is not a rate limit, and a 2 s pause per call would be paid
+   * by every signed-out run on its way to the sign-in screen.
+   */
+  async apiRetry(path, init) {
+    const first = await withBackoff429(() => this.api(path, init), { sleep: this.#sleep });
+    if (!first || first.__error !== 401) return first;
     return withBackoff429(() => this.api(path, init), { sleep: this.#sleep });
   }
 
@@ -183,7 +210,15 @@ export class SunoClient {
     const { id, promise } = this.#send(port, { op: 'ping' });
     const TIMEOUT = Symbol('timeout');
     const answered = await Promise.race([
-      promise.then((msg) => msg && msg.ok === true, () => TIMEOUT),
+      promise.then((msg) => {
+        // The reply's `version` is the only evidence of WHICH build is on the other end, and it
+        // is thrown away everywhere else. Kept here, it is what Doctor's D1 reports.
+        if (msg && msg.ok === true) {
+          this.#bridgeVersion = msg.version || null;
+          return true;
+        }
+        return false;
+      }, () => TIMEOUT),
       this.#sleep(PING_INTERVAL_MS).then(() => TIMEOUT),
     ]);
     if (answered === true) return true;
@@ -253,6 +288,9 @@ export class SunoClient {
   #teardown() {
     const port = this.#port;
     this.#port = null;
+    // Forgotten along with the port: reporting the version of a bridge that is no longer there
+    // is how Doctor would claim a healthy content script on a tab that has been closed.
+    this.#bridgeVersion = null;
     if (port) {
       try {
         port.disconnect();

@@ -28,6 +28,22 @@ const LEGACY_POLL_MS = 5000;
 const RATE_LIMIT_MIN_MS = 1000;
 const RATE_LIMIT_SPREAD_MS = 1000;
 
+/**
+ * The user pressed Stop. Named `AbortError` because that is what a cancelled `fetch` throws and
+ * the engine already treats the two identically — a second vocabulary for the same event would
+ * only be one more thing for a caller to forget.
+ */
+const abortError = () => Object.assign(new Error('the wait was stopped'), { name: 'AbortError' });
+
+/**
+ * A 401 here is the session, not the render. It is given the same `code` SunoClient.token() uses
+ * so the engine can stop the run as RESUMABLE from either source: told as "studio download HTTP
+ * 401" it would look like this one clip's problem, the batch would carry on, and every remaining
+ * take would fail the same way while the user watched a progress bar fill with failures.
+ */
+const notSignedIn = (what, status) =>
+  Object.assign(new Error(`${what} HTTP ${status} — not signed in`), { code: 'not-logged-in' });
+
 const studioPath = (id) => `/api/studio/clip/${id}/download?format=wav`;
 const legacyWaitPath = (id) => `/api/gen/${id}/wav_file/`;
 const legacyKickPath = (id) => `/api/gen/${id}/convert_wav/`;
@@ -73,23 +89,39 @@ export async function kickOff(client, route, clipIds, { pool = corePool } = {}) 
  * @param {{apiRetry:(path:string, init?:object)=>Promise<any>}} client
  * @param {'studio'|'legacy'} route
  * @param {string} id
+ * @param {AbortSignal} [o.signal] the user's Stop. Checked before every wait — without it this
+ *   loop is the longest uninterruptible stretch in the whole engine (URL_WAIT_MS, four minutes),
+ *   and Stop appears to do nothing for as long as it lasts.
  * @returns {Promise<string>} the signed URL, valid now and not stored anywhere
  */
-export async function waitWavUrl(client, route, id, { sleep, now, random = Math.random, timeoutMs = URL_WAIT_MS } = {}) {
+export async function waitWavUrl(client, route, id, { sleep, now, random = Math.random, timeoutMs = URL_WAIT_MS, signal = null } = {}) {
+  // Every pause goes through here, so there is exactly one place the signal can be forgotten.
+  const pause = async (ms) => {
+    if (signal && signal.aborted) throw abortError();
+    await sleep(ms);
+  };
+  if (signal && signal.aborted) throw abortError();
+
   const deadline = now() + timeoutMs;
   while (now() < deadline) {
     if (route === 'studio') {
       const d = interpretStudioPoll(await client.apiRetry(studioPath(id)));
-      if (d.kind === 'http') throw new Error(`studio download HTTP ${d.status}${d.detail ? ' ' + d.detail : ''}`);
-      if (d.kind === 'rate_limited') { await sleep(RATE_LIMIT_MIN_MS + Math.floor(random() * RATE_LIMIT_SPREAD_MS)); continue; }
+      if (d.kind === 'http') {
+        if (d.status === 401) throw notSignedIn('studio download', d.status);
+        throw new Error(`studio download HTTP ${d.status}${d.detail ? ' ' + d.detail : ''}`);
+      }
+      if (d.kind === 'rate_limited') { await pause(RATE_LIMIT_MIN_MS + Math.floor(random() * RATE_LIMIT_SPREAD_MS)); continue; }
       if (d.kind === 'ready') return d.url;
       if (d.kind === 'error') throw new Error(`studio download failed: ${d.detail}`);
-      await sleep(STUDIO_POLL_MS);
+      await pause(STUDIO_POLL_MS);
     } else {
       const d = interpretLegacyPoll(await client.apiRetry(legacyWaitPath(id)));
       if (d.kind === 'ready') return d.url;
-      if (d.kind === 'http') throw new Error(`wav_file HTTP ${d.status}`);
-      await sleep(LEGACY_POLL_MS);
+      if (d.kind === 'http') {
+        if (d.status === 401) throw notSignedIn('wav_file', d.status);
+        throw new Error(`wav_file HTTP ${d.status}`);
+      }
+      await pause(LEGACY_POLL_MS);
     }
   }
   throw new Error(route === 'studio' ? 'WAV render did not finish in time' : 'WAV conversion did not finish in time');

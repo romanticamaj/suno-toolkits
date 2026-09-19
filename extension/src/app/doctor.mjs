@@ -66,7 +66,14 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, s
   try {
     await client.connect();
     bridgeOk = true;
-    emit('suno-tab', true, `tab ${client.tabId}, bridge v${chrome.runtime.getManifest().version}`);
+    // The version the CONTENT SCRIPT answered with, not the manifest's. Before this the two were
+    // the same string by construction, which made the one failure D1 is best placed to catch
+    // invisible: a suno.com tab left open across an extension update keeps serving the previous
+    // build's bridge, and every symptom of that reads as "Suno changed something".
+    const installed = chrome.runtime.getManifest().version;
+    const bridge = client.bridgeVersion;
+    const stale = bridge && bridge !== installed ? ` (${S.doctor.detail.staleBridge})` : '';
+    emit('suno-tab', true, `tab ${client.tabId}, bridge v${bridge || installed}${stale}`);
   } catch (e) {
     const detail = e && e.code === 'no-tab' ? S.doctor.detail.noTab
       : e && e.code === 'no-bridge' ? S.doctor.detail.noBridge

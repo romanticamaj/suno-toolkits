@@ -44,6 +44,39 @@ const RESULT_FILE = '_download_result.json';
 const msgOf = (e) => String((e && e.message) || e);
 
 /**
+ * The two ways a run can end that are NOT the batch's fault, written as tokens rather than as
+ * sentences.
+ *
+ * Both of them mean the same thing to the user — "nothing is broken, reconnect and press Resume" —
+ * and neither is a failure of the takes, the folder or the account. They are set as `job.fatal`
+ * *and* the phase is forced to `stopped`, which is what makes 4.3's resume banner offer the job
+ * back: that banner deliberately ignores a job that says `failed`.
+ *
+ * Tokens, because ui.mjs maps them to a translated instruction. A sentence here would be English
+ * on a 繁體中文 screen; engine.test.mjs pins the mapping in both directions.
+ */
+export const STOP_REASONS = {
+  lostTab: 'suno tab lost',
+  signedOut: 'not signed in',
+};
+
+/** A 401 the client already retried once (suno-client.mjs) — the session is genuinely gone. */
+const notSignedIn = () =>
+  Object.assign(new Error('not signed in to suno.com'), { code: 'not-logged-in' });
+
+/**
+ * Which of the two, or neither. `no-tab`/`no-bridge` arrive when the client's single reconnect
+ * failed on the very first connect; from a run's point of view that is the same event as losing
+ * the port mid-batch.
+ */
+const stopReasonFor = (e) => {
+  const code = e && e.code;
+  if (code === 'disconnected' || code === 'no-bridge' || code === 'no-tab') return STOP_REASONS.lostTab;
+  if (code === 'not-logged-in') return STOP_REASONS.signedOut;
+  return null;
+};
+
+/**
  * @param {object} job                    from core/job.mjs `newJob`
  * @param {object} deps
  * @param {{apiRetry:Function}} deps.client
@@ -66,9 +99,26 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
   } = deps;
 
   let current = job;
+  /**
+   * Set once, the first time `onChange` throws. The renderer is called from inside the per-clip
+   * try/catch, so before this guard a repaint bug was reported to the user as a failed download —
+   * two retries and possibly a download from their monthly allowance spent on a UI fault. The
+   * engine cannot fix the renderer; it can refuse to charge the file for it, and it can say so
+   * in the log. Recorded ONCE and without calling onChange again: a renderer that throws every
+   * time would otherwise recurse until the stack ran out.
+   */
+  let rendererBroken = false;
   const emit = (event) => {
     current = reduce(current, { now: now(), ...event });
-    onChange(current);
+    try {
+      onChange(current);
+    } catch (e) {
+      if (rendererBroken) return;
+      rendererBroken = true;
+      const msg = `the progress display failed and was ignored: ${msgOf(e)}`;
+      current = reduce(current, { now: now(), type: 'log', level: 'error', msg });
+      if (sink) sink(msg, 'error');
+    }
   };
   const phase = (p) => emit({ type: 'phase', phase: p });
   const note = (msg, level = 'info') => {
@@ -88,6 +138,8 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
   let tripped = null;
   const tripwireFired = new Set();
   let doneCount = 0;
+  /** Set by the first worker that loses the bridge or the session; the rest stop rather than retry. */
+  let lost = null;
 
   // ─────────────────────────────────────────────────────────── listing (C3)
 
@@ -96,6 +148,10 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
       const j = await client.apiRetry(`/api/project/${projectId}?page=${pg}`);
       // A failed page must THROW rather than end the listing: a short list reads as "that is all
       // of them", and the run then reports success having fetched a fraction of the workspace.
+      // A 401 is told apart from every other listing failure: the client has already asked again
+      // with a freshly minted token, so this one is the session and not the workspace, and the
+      // run must end resumable rather than as "Suno rejected the listing".
+      if (j && j.__error === 401) throw notSignedIn();
       if (!j || j.__error) {
         throw new Error(`listing the workspace failed on page ${pg} (${j ? `HTTP ${j.__error}` : 'no response'})`
           + ' — stopping rather than treating a partial list as the whole workspace');
@@ -173,11 +229,15 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       // Both bail-outs are re-checked per attempt, not once per clip: a worker parked in the retry
       // backoff must not wake up and spend another download after the batch has been stopped.
-      if (tripped || aborted()) return;
+      if (tripped || aborted() || lost) return;
+      // Announced BEFORE the work, so the UI can tell a take that is transferring right now from
+      // one sitting in the queue. Both are `pending` in the job, and painting both as "Queued" is
+      // what makes a working run look like a stalled pool.
+      emit({ type: 'clip', id: p.id, patch: { attempts: attempt } });
       try {
         // C11/C12: a FRESH signed URL every attempt. Reusing the one from the failed attempt just
         // fails again — it may well have expired, which is why the transfer failed in the first place.
-        const url = await waitWavUrl(client, route, p.id, { sleep, now, random });
+        const url = await waitWavUrl(client, route, p.id, { sleep, now, random, signal });
         const res = await fetchWav(url, { signal: transferSignal() });
         if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 'no response'}`);
         if (!res.body) throw new Error(`HTTP ${res.status} with an empty body`);
@@ -209,6 +269,15 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
           await out.remove(wavName);
         } catch { /* already gone is the outcome we wanted */ }
         if (aborted()) return;
+        // A dead bridge or a dead session is not a transient transfer fault: all three attempts
+        // would go to the same gone port, spend six seconds of backoff, and then mark the clip
+        // `failed` — a verdict the user would believe and a resume would never revisit. Hand it
+        // up instead, and park every other worker on the way out.
+        const reason = stopReasonFor(e);
+        if (reason) {
+          lost = reason;
+          throw e;
+        }
         if (attempt < MAX_ATTEMPTS) await sleep(RETRY_BASE_MS * attempt);
       }
     }
@@ -225,9 +294,9 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
     // picked the COUNTED route with the allowance guard disabled as well.
     phase('billing');
     const bill = await client.apiRetry('/api/billing/info/');
-    if (bill && bill.__error === 401) {
-      throw new Error('not signed in to suno.com — open suno.com, sign in, and start the run again');
-    }
+    // The client has already asked a second time with a fresh Clerk token by the time this is
+    // seen (suno-client.mjs apiRetry), so a 401 here is the session, not an expiry.
+    if (bill && bill.__error === 401) throw notSignedIn();
     const shape = billingShape(bill);
     if (!shape.ok) {
       throw new Error(`billing unreadable: ${shape.why} — cannot tell which WAV route is safe or how much `
@@ -360,11 +429,14 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
   };
 
   let fatalErr = null;
+  /** One of STOP_REASONS when the run ended because the transport or the session went away. */
+  let stoppedBy = null;
   let dryRun = false;
   try {
     dryRun = await drive();
   } catch (e) {
     fatalErr = e;
+    stoppedBy = stopReasonFor(e);
   }
   if (dryRun) return current;
 
@@ -377,10 +449,17 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
       emit({ type: 'usageAfter', usage: bill && !bill.__error ? (bill.download_usage || null) : null });
     } catch { /* the summary is nicer with it, but it is not worth failing the run over */ }
   }
-  if (fatalErr) emit({ type: 'fatal', error: msgOf(fatalErr) });
+  // The structured reason REPLACES the error text when there is one: what the user needs is the
+  // instruction ("reconnect, then press Resume"), and the underlying "the suno.com bridge port
+  // disconnected" adds nothing they can act on. The log still carries whatever was said on the way.
+  if (fatalErr) emit({ type: 'fatal', error: stoppedBy || msgOf(fatalErr) });
   try {
     await out.writeText(RESULT_FILE, JSON.stringify(toResultFile(current), null, 2));
   } catch { /* the folder may have gone away; the job in storage is still the record */ }
-  if (!fatalErr) phase(aborted() ? 'stopped' : 'done');
+  // `fatal` forces the phase to `failed` (core/job.mjs), which is correct for a real failure and
+  // wrong for this one: a lost tab leaves a perfectly resumable job, and 4.3's banner only offers
+  // back a job that is not `failed`. So the phase is set again, after the fatal, on purpose.
+  if (stoppedBy) phase('stopped');
+  else if (!fatalErr) phase(aborted() ? 'stopped' : 'done');
   return current;
 }

@@ -44,6 +44,24 @@ const CLIP_MAX_PAGES = 60;
  */
 const QUOTA_RE = /^(\d+) download\(s\) left this period, (\d+) needed/;
 
+/**
+ * engine.mjs's STOP_REASONS, mapped to the locale key that tells the user what to do about each.
+ *
+ * These two `job.fatal` values are TOKENS, not sentences: the engine sets them exactly so the
+ * renderer can translate them, because neither is a failure the user caused or can debug — both
+ * mean "nothing is lost, reconnect and press Resume". The coupling to those two literals is
+ * pinned from the other side in test/engine.test.mjs, so a reason added there and not here is a
+ * failed test rather than English prose on a 繁體中文 screen.
+ *
+ * Thunks rather than strings, like every other deferred piece of text in this file: the language
+ * switch rebinds `S` and repaints in place, and a sentence captured at map-definition time would
+ * be the one message on screen that refused to change language.
+ */
+const STOP_TEXT = {
+  'suno tab lost': (S) => S.run.lostTabSummary,
+  'not signed in': (S) => S.run.signedOutSummary,
+};
+
 const msgOf = (e) => String((e && e.message) || e);
 
 /**
@@ -81,6 +99,9 @@ export function createUi({
     lang: 'en',
     theme: 'dark',
     signedIn: false,
+    // A session re-check is in flight. Kept in state rather than in a closure because the button's
+    // own label changes with it, and paintLabels is what a language switch re-runs.
+    rechecking: false,
     workspaces: [],
     // What is on the shelf right now, which the search box narrows. Kept so a language switch can
     // re-render the list the user is actually looking at rather than resetting their search.
@@ -120,6 +141,7 @@ export function createUi({
     set($('#signin h2'), S.signIn.title);
     set($('#signin .body'), S.signIn.body);
     set($('#open-suno'), S.signIn.open);
+    set($('#signin-recheck'), state.rechecking ? S.signIn.checking : S.signIn.recheck);
 
     set($('#ws-title'), S.workspaces.title);
     $('#ws-search').placeholder = S.workspaces.searchHint;
@@ -733,17 +755,17 @@ export function createUi({
     : phase === 'stopped' ? 'muted' : 'work');
 
   /**
-   * `pending` is one job state and it means two different things to the person watching. The
-   * engine emits no per-attempt event, so the UI cannot claim a take is transferring RIGHT NOW
-   * without inventing it; what it can prove is that the transfer pool is running, and "Queued"
-   * says that and nothing more. (Reported rather than fixed here: a `{ attempts }` patch emitted
-   * at the top of each attempt in engine.mjs would let this row say "Downloading" honestly.)
+   * `pending` is one job state and it means three different things to the person watching, and
+   * the phase plus the attempt count is what tells them apart. The engine announces each attempt
+   * before it starts (`{ attempts: n }` while the clip is still pending), so a row that has been
+   * picked up by a pool worker can say "Downloading" as a FACT rather than as a guess; one that
+   * has not says "Queued", which is all the pool being alive proves about it.
    */
   const OVER = new Set(['done', 'stopped', 'failed']);
 
   function verdictOf(clip, phase) {
     if (clip.status !== 'pending') return clip.status;
-    if (phase === 'downloading') return 'queued';
+    if (phase === 'downloading') return clip.attempts > 0 ? 'downloading' : 'queued';
     // The run is over and this take never happened. "Waiting" here would promise a transfer that
     // nothing is going to start — the commonest way a cancelled run is misread as still going.
     if (OVER.has(phase)) return 'not-run';
@@ -752,7 +774,7 @@ export function createUi({
 
   const verdictDot = {
     ok: 'ok', skipped: 'muted', failed: 'bad', 'not-attempted': 'bad',
-    queued: 'work', waiting: 'muted', 'not-run': 'muted',
+    queued: 'work', downloading: 'work', waiting: 'muted', 'not-run': 'muted',
   };
 
   const usageText = (u) => (u && typeof u.current_period_downloads_used === 'number'
@@ -814,8 +836,19 @@ export function createUi({
     const s = summary(job);
     const quota = job.fatal ? QUOTA_RE.exec(job.fatal) : null;
 
+    const stopText = job.fatal ? STOP_TEXT[job.fatal] : null;
+    // The header pill is set at boot and would otherwise keep claiming "Signed in" over a summary
+    // that says the session ended — the one contradiction on this screen the user cannot resolve.
+    // Clearing the flag also re-arms the automatic re-check, so coming back from signing in on the
+    // other tab leads straight back to the workspace shelf with the resume offer still standing.
+    if (job.fatal === 'not signed in') {
+      state.signedIn = false;
+      paintSession(false);
+    }
+
     let line;
     if (dryRun) line = S.run.previewSummary(s.selected, job.outDirName || '');
+    else if (stopText) line = stopText(S);
     else if (job.fatal) line = S.run.failedSummary(job.fatal);
     else if (job.phase === 'stopped') line = S.run.stoppedSummary(s.ok, s.selected);
     else line = S.run.doneSummary(s.ok, s.selected, s.skipped);
@@ -936,6 +969,10 @@ export function createUi({
     state.job = final;
     paintJob(final);
     paintOutcome(final, dryRun);
+    // Offered straight away when something the user asked for is still missing — most of all when
+    // the run stopped because the tab or the session went away, which is the case the banner and
+    // the "press Resume" wording in the summary are both written for.
+    if (!dryRun) offerResume(final);
   }
 
   // ───────────────────────────────────────────────────────────────── doctor
@@ -1018,6 +1055,12 @@ export function createUi({
    * A job that is already whole is cleared rather than shown: a banner offering to resume a
    * finished run is a banner that teaches the user to dismiss banners.
    */
+  const resumable = (job) => {
+    if (!job || !job.workspace) return false;
+    const s = summary(job);
+    return s.selected > 0 && s.ok < s.selected && job.phase !== 'done';
+  };
+
   async function loadResume() {
     let job = null;
     try {
@@ -1025,9 +1068,21 @@ export function createUi({
     } catch {
       job = null;
     }
-    const s = job ? summary(job) : null;
-    state.resume = job && job.workspace && s.selected > 0 && s.ok < s.selected && job.phase !== 'done'
-      ? job : null;
+    state.resume = resumable(job) ? job : null;
+    paintResume();
+  }
+
+  /**
+   * The same offer, made without a round trip through storage.
+   *
+   * A run that ends because the suno.com tab went away leaves exactly the job this banner exists
+   * for — but `loadResume` only runs at boot, so without this the user would have to reload the
+   * page to be told that the thing they just watched stop can be picked up. Reading it back from
+   * storage instead would race the debounced write in `persist`.
+   */
+  function offerResume(job) {
+    if (!resumable(job)) return;
+    state.resume = job;
     paintResume();
   }
 
@@ -1186,6 +1241,40 @@ export function createUi({
     await loadResume();
   }
 
+  /**
+   * Signing in happens in ANOTHER tab, which is the whole difficulty: by the time it has worked,
+   * this page is looking at a stale answer and has no way to know. So it is re-asked twice over.
+   *
+   * Explicitly, from the button, because a screen that says "sign in" and offers no way to say "I
+   * did" is a dead end — and because the automatic path below is silent, so a user who has just
+   * signed in needs something to press to believe the page noticed.
+   *
+   * Automatically, when the tab becomes visible again, because that is exactly the moment the
+   * user comes back from the other tab and the commonest thing they do next is nothing at all.
+   * Throttled to one attempt per RECHECK_THROTTLE_MS: `visibilitychange` fires on every alt-tab,
+   * and boot() opens a bridge, reads billing and pages the workspace list.
+   *
+   * Only while signed out, and never while one is already in flight: re-listing the workspaces
+   * under a user who is mid-selection would throw their ticks away.
+   */
+  const RECHECK_THROTTLE_MS = 10000;
+  let lastRecheck = 0;
+
+  async function recheckSession({ force }) {
+    if (state.signedIn || state.rechecking || state.running) return;
+    const t = runtime.now();
+    if (!force && t - lastRecheck < RECHECK_THROTTLE_MS) return;
+    lastRecheck = t;
+    state.rechecking = true;
+    set($('#signin-recheck'), S.signIn.checking);
+    try {
+      await boot();
+    } finally {
+      state.rechecking = false;
+      set($('#signin-recheck'), S.signIn.recheck);
+    }
+  }
+
   return {
     async init() {
       const prefs = await loadPrefs();
@@ -1201,6 +1290,12 @@ export function createUi({
       // The only URL in the app half of the extension lives in suno-client.mjs, which is why this
       // goes through the client rather than naming suno.com here (the zero-URL guard, U-20).
       $('#open-suno').addEventListener('click', () => { client.openSunoTab(); });
+      $('#signin-recheck').addEventListener('click', () => { recheckSession({ force: true }); });
+      // `document` is the injected one (see the DOM access contract at the top of this file), so
+      // this is still the only module that touches a global — main.mjs.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') recheckSession({ force: false });
+      });
       $('#ws-search').addEventListener('input', (e) => onSearch(e.target.value));
       $('#only').addEventListener('input', (e) => onOnly(e.target.value));
       $('#sel-all').addEventListener('click', pickAll);

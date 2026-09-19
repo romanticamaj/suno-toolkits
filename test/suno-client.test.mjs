@@ -309,3 +309,53 @@ test('openSunoTab returns null instead of throwing when Chrome refuses, so a cli
   assert.equal(await h.client.openSunoTab(), null);
   for (const line of h.logs) assert.ok(!/test-token/.test(line));
 });
+
+// ───────────────────────────── (h) an expired token is one retry, not a dead run
+
+test('apiRetry asks a second time after a 401, because the bridge mints a fresh token per call (I-17)', async () => {
+  // Clerk tokens expire in about a minute and the bridge never caches one, so a 401 in the middle
+  // of a long batch is far more often "that token aged out between the two calls" than "signed
+  // out". Retrying once costs one round trip; not retrying costs the rest of the run.
+  let n = 0;
+  const handler = (msg, port) => {
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    n++;
+    later(port, { id: msg.id, result: n === 1 ? { __error: 401, body: 'no-token' } : { ok: true } });
+  };
+  const h = connected({ handler });
+  await h.client.connect();
+
+  assert.deepEqual(await h.client.apiRetry('/api/billing/info/'), { ok: true });
+  assert.equal(n, 2, 'exactly one extra call');
+  // A 401 is not a rate limit: backing off here would add seconds to every signed-out run.
+  assert.deepEqual(h.sleeps.filter((ms) => ms >= 1000), []);
+});
+
+test('a second 401 is handed back verbatim — only the caller knows whether that means "sign in"', async () => {
+  let n = 0;
+  const handler = (msg, port) => {
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    n++;
+    later(port, { id: msg.id, result: { __error: 401, body: 'no-token' } });
+  };
+  const h = connected({ handler });
+  await h.client.connect();
+
+  assert.deepEqual(await h.client.apiRetry('/api/billing/info/'), { __error: 401, body: 'no-token' });
+  assert.equal(n, 2, 'retried once and then stopped — not a loop against a signed-out session');
+});
+
+// ───────────────────────────── (i) which bridge is actually answering
+
+test('bridgeVersion reports the version the content script answered with, not the manifest\'s', async () => {
+  // The two differ exactly when the suno.com tab is still running the previous build's content
+  // script after an extension update — the failure that looks like "Suno changed something".
+  const handler = (msg, port) => {
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.0.9' });
+    if (msg.op === 'api') return later(port, { id: msg.id, result: {} });
+  };
+  const h = connected({ handler });
+  assert.equal(h.client.bridgeVersion, null, 'nothing is known before the first ping');
+  await h.client.connect();
+  assert.equal(h.client.bridgeVersion, '0.0.9');
+});

@@ -87,6 +87,11 @@ export const en = {
     body: 'This exports songs from your own Suno account, so it needs your signed-in session. '
       + 'Sign in at suno.com, then come back to this tab.',
     open: 'Open suno.com',
+    // The second button, for the person who has just signed in somewhere else. The page also
+    // re-checks by itself when it becomes visible again, but the automatic one is throttled and
+    // invisible — and a screen that says "sign in" with no way to say "I did" is a dead end.
+    recheck: 'I have signed in — check again',
+    checking: 'Checking…',
     // The underlying error, kept small and beneath the instruction: it matters when the cause is
     // a missing content script rather than a missing session, and not otherwise.
     detail: (why) => `Details: ${why}`,
@@ -203,6 +208,7 @@ export const en = {
     clipStatus: {
       waiting: 'Waiting',
       queued: 'Queued',
+      downloading: 'Downloading',
       'not-run': 'Not exported',
       ok: 'Saved',
       skipped: 'Already saved',
@@ -216,6 +222,15 @@ export const en = {
       + (skipped ? `, ${skipped} already on disk` : '') + '.',
     stoppedSummary: (ok, total) => `Stopped — ${ok} of ${total} exported before you stopped it.`,
     failedSummary: (why) => `The export stopped: ${why}`,
+    /**
+     * engine.mjs's two structured stop reasons (STOP_REASONS). Neither is a failure of the takes,
+     * the folder or the account, so neither is phrased as one — each says what happened and what
+     * the one next action is, because the job behind both of them is fully resumable.
+     */
+    lostTabSummary: 'The connection to the suno.com tab was lost. Reconnect, then press Resume — '
+      + 'everything already saved is kept.',
+    signedOutSummary: 'Your suno.com session ended. Sign in again, then press Resume — '
+      + 'everything already saved is kept.',
     trippedSummary: (why) => `Stopped to protect your allowance: ${why}`,
     resultFile: (dir) => `Result file written to ${dir}/_download_result.json`,
     failuresTitle: 'Not exported:',
@@ -242,6 +257,10 @@ export const en = {
     detail: {
       noTab: 'could not open a suno.com tab',
       noBridge: 'the suno.com tab did not answer (content script not injected? reload that tab)',
+      // The bridge answered, but with a different build's version: the tab has been open across
+      // an extension update. Nothing else in the panel can show this, and every symptom of it
+      // looks like Suno having changed something.
+      staleBridge: 'stale content script — reload the suno.com tab',
       skipped: 'skipped: no bridge',
       notLoggedIn: 'Sign in to suno.com first',
       outDirOpfs: 'OPFS (test mode)',
@@ -320,6 +339,8 @@ export const zh_TW = {
     body: '這個工具是從你自己的 Suno 帳號匯出歌曲，所以需要你已登入的連線狀態。'
       + '請先到 suno.com 登入，再回到這個分頁。',
     open: '開啟 suno.com',
+    recheck: '我登入好了 — 重新檢查',
+    checking: '檢查中…',
     detail: (why) => `細節：${why}`,
   },
 
@@ -415,6 +436,7 @@ export const zh_TW = {
     clipStatus: {
       waiting: '等待中',
       queued: '排隊中',
+      downloading: '下載中',
       'not-run': '未匯出',
       ok: '已存檔',
       skipped: '已在磁碟上',
@@ -427,6 +449,8 @@ export const zh_TW = {
       + (skipped ? `，其中 ${skipped} 個原本就在磁碟上` : '') + '。',
     stoppedSummary: (ok, total) => `已停止 — 你按下停止前，${total} 個中匯出了 ${ok} 個。`,
     failedSummary: (why) => `匯出中斷：${why}`,
+    lostTabSummary: '與 suno.com 分頁的連線中斷。重新連線後按續傳 — 已經存下來的都還在。',
+    signedOutSummary: 'suno.com 的登入狀態失效了。請先在 suno.com 登入，再按續傳 — 已經存下來的都還在。',
     trippedSummary: (why) => `為了保護你的下載額度而停止：${why}`,
     resultFile: (dir) => `結果檔已寫到 ${dir}/_download_result.json`,
     failuresTitle: '沒有匯出的：',
@@ -445,6 +469,7 @@ export const zh_TW = {
     detail: {
       noTab: '開不了 suno.com 分頁',
       noBridge: 'suno.com 分頁沒有回應（content script 沒注入？重新整理那個分頁）',
+      staleBridge: '舊版 content script — 請重新整理 suno.com 分頁',
       skipped: '已略過：沒有 bridge',
       notLoggedIn: '請先在 suno.com 登入',
       outDirOpfs: 'OPFS（測試模式）',

@@ -62,20 +62,29 @@ function sunoHtml(loggedIn) {
  *   still rendering can be made to finish DURING a run, which is the only way to exercise the
  *   engine's render wait (C5) without a 20-minute test.
  * @param {boolean} [o.loggedIn]        false serves a suno.com page with no window.Clerk
+ * @param {((n:number)=>object|null)} [o.billingBehaviour]  return `{ __http: 401 }` to fail the
+ *   n-th billing read (1-based). That is how an expired Clerk token is staged: the bridge mints a
+ *   fresh one on the retry, so a run that survives this is a run whose retry actually works.
  * @param {string|Function} [o.studioBehaviour]  'ready-after:N' | 'rate_limited-then-ready' | 'error' | 'http:403'
  * @returns {Promise<{requests: Array<{method:string,path:string,query:object,headers:object}>,
- *   setStudioBehaviour: (fn: (clipId: string, callCount: number) => object) => void}>}
+ *   setStudioBehaviour: (fn: (clipId: string, callCount: number) => object) => void,
+ *   setLoggedIn: (on: boolean) => void}>}
  */
 export async function installMockSuno(context, {
   fixturesDir,
   wavSeconds = 2,
   completeAfterListCalls = null,
   loggedIn = true,
+  billingBehaviour = null,
   studioBehaviour = 'ready-after:1',
 } = {}) {
   const requests = [];
   const studioCalls = new Map();
   let listCalls = 0;
+  let billingCalls = 0;
+  // Mutable, so a test can sign the user in (or out) DURING a run. Signing in on another tab is
+  // the normal way this happens, and the app's whole re-check path exists for it.
+  let signedIn = loggedIn;
   let behaviour = behaviourFromSpec(studioBehaviour);
 
   const fixture = name => JSON.parse(fs.readFileSync(path.join(fixturesDir, name), 'utf8'));
@@ -101,7 +110,7 @@ export async function installMockSuno(context, {
   await context.route('https://suno.com/**', async (route) => {
     const url = new URL(route.request().url());
     record(route.request(), url);
-    await route.fulfill({ status: 200, contentType: 'text/html', body: sunoHtml(loggedIn) });
+    await route.fulfill({ status: 200, contentType: 'text/html', body: sunoHtml(signedIn) });
   });
 
   await context.route('https://studio-api-prod.suno.com/api/**', async (route) => {
@@ -111,7 +120,12 @@ export async function installMockSuno(context, {
     const p = url.pathname;
     const page = Number(url.searchParams.get('page') || '1');
 
-    if (p === '/api/billing/info/') return json(route, fixture('billing.json'));
+    if (p === '/api/billing/info/') {
+      billingCalls += 1;
+      const staged = billingBehaviour ? billingBehaviour(billingCalls) : null;
+      if (staged && staged.__http) return json(route, { detail: 'mock http error' }, staged.__http);
+      return json(route, fixture('billing.json'));
+    }
 
     if (p === '/api/project/me') {
       // collectPages keeps walking until a page comes back empty or the total is reached, so the
@@ -165,5 +179,7 @@ export async function installMockSuno(context, {
     requests,
     /** Swap in a custom (clipId, callCount) => response — return `{ __http: 403 }` for a raw HTTP error. */
     setStudioBehaviour(fn) { behaviour = behaviourFromSpec(fn); },
+    /** Sign the mocked account in or out. Takes effect on the next suno.com page LOAD. */
+    setLoggedIn(on) { signedIn = on; },
   };
 }

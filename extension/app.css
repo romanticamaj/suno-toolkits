@@ -625,6 +625,15 @@ input:focus { border-color: var(--accent); }
 #signin h2 { font-size: 20px; margin-bottom: 10px; }
 #signin .body { margin: 0 0 22px; color: var(--muted); }
 
+/* The primary action is "go and sign in"; "check again" is what you press on the way back, so it
+   stays a plain button beside it rather than a second thing competing to be pressed first. */
+.signin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
 #open-suno {
   background: var(--accent);
   border-color: var(--accent);
@@ -632,6 +641,8 @@ input:focus { border-color: var(--accent); }
   font-weight: 600;
   padding: 9px 20px;
 }
+
+#signin-recheck { padding: 9px 16px; }
 
 #signin .detail {
   margin: 22px 0 0;

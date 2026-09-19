@@ -42,7 +42,13 @@
       <section id="signin" hidden>
         <h2></h2>
         <p class="body"></p>
-        <button id="open-suno" type="button"></button>
+        <!-- Two buttons, because signing in happens in the OTHER tab: one to get there, one to
+             say "done" on the way back. The page also re-checks by itself when it becomes
+             visible again, but that is throttled and silent, so the explicit way has to exist. -->
+        <div class="signin-actions">
+          <button id="open-suno" type="button"></button>
+          <button id="signin-recheck" type="button"></button>
+        </div>
         <p class="detail"></p>
       </section>
 

@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { run } from '../extension/src/app/engine.mjs';
+import { run, STOP_REASONS } from '../extension/src/app/engine.mjs';
 import { newJob, toResultFile } from '../extension/src/core/job.mjs';
 import { MemOutputDir } from './helpers/mem-output-dir.mjs';
 import {
@@ -38,6 +38,7 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_PATH = path.join(HERE, '..', 'extension', 'src', 'app', 'engine.mjs');
+const UI_PATH = path.join(HERE, '..', 'extension', 'src', 'app', 'ui.mjs');
 const DOWNLOAD_MJS = path.join(HERE, '..', 'skills', 'suno-download', 'scripts', 'download.mjs');
 const SAMPLE_PATH = path.join(HERE, 'fixtures', 'result', 'node_download_result.sample.json');
 
@@ -529,7 +530,11 @@ test('a billing re-read that simply fails is not evidence of charging — the ba
 
 // ───────────────────────────────────────────────────────────────── 17. signed out
 
-test('a 401 from the bridge is reported as "not signed in", not as a billing shape problem (I-17)', async () => {
+test('a 401 that survived the retry in the client stops the run as resumable, not as failed (I-17)', async () => {
+  // The client already asked a second time with a freshly minted token (suno-client.mjs), so a
+  // 401 arriving here means the session is genuinely gone. That is not a failure of the batch:
+  // the takes already on disk are fine and the user can sign in and press Resume, which only
+  // works if the phase is `stopped` — 4.3's banner ignores a job that says `failed`.
   const client = fakeClient({ billing: () => ({ __error: 401, body: 'no-token' }) });
   const out = mkOut();
   const clock = mkClock();
@@ -538,8 +543,9 @@ test('a 401 from the bridge is reported as "not signed in", not as a billing sha
     client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
   }, {});
 
-  assert.equal(job.phase, 'failed');
-  assert.match(job.fatal, /not signed in to suno\.com/);
+  assert.equal(job.phase, 'stopped');
+  assert.equal(job.fatal, STOP_REASONS.signedOut);
+  assert.ok(out.files.has(RESULT), 'the result file is written even when the session died first');
 });
 
 // ───────────────────────────────────────────────────────────────── selection
@@ -804,4 +810,140 @@ test('I-14: writeResult() in download.mjs still builds the same key order — th
   assert.deepEqual(keys, Object.keys(SAMPLE), 'the sample no longer matches writeResult()');
   assert.deepEqual([...keys, 'client'], Object.keys(toResultFile(newJob({ version: '1.0.0' }))),
     'toResultFile() and writeResult() have drifted apart');
+});
+
+// ───────────────────────────────────────────── 18. the suno.com tab goes away
+
+/** What SunoClient throws once its port is gone and the reconnect did not bring it back. */
+const disconnected = () => Object.assign(new Error('lost the suno.com bridge'), { code: 'disconnected' });
+
+test('a bridge that dies during the listing stops the run as resumable rather than failing it', async () => {
+  // Losing the tab is not the same kind of event as "Suno rejected this workspace". Nothing is
+  // wrong with the takes, the folder or the account — the transport went away — so the run has to
+  // end in the one state 4.3's banner offers back, and it still has to leave a result file behind.
+  const client = fakeClient();
+  const inner = client.apiRetry;
+  client.apiRetry = async (p, init) => {
+    if (/^\/api\/project\//.test(p)) throw disconnected();
+    return inner(p, init);
+  };
+  const out = mkOut();
+  const clock = mkClock();
+  const rec = phaseRecorder();
+
+  const job = await run(mkJob(), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, { onChange: rec.onChange });
+
+  assert.equal(job.phase, 'stopped');
+  assert.equal(job.fatal, STOP_REASONS.lostTab);
+  assert.equal(rec.phases.at(-1), 'stopped');
+  assert.ok(out.files.has(RESULT), 'the result file is written even when the bridge died');
+});
+
+test('a bridge that dies mid-batch keeps the takes already saved and abandons the rest as pending', async () => {
+  // The retry loop must NOT run on a dead port: three attempts against a port that is gone spend
+  // six seconds of backoff and then mark the clip `failed`, which is a verdict the user would
+  // believe — and a resume would never revisit a take it had been told was broken.
+  const barrier = mkBarrier();
+  const client = fakeClient({
+    completeFromListCall: 1,
+    // Poll 1 for every clip is kickOff's; the failure is staged for B's first real wait, and held
+    // until A has landed so "what survived" is a fact rather than a race between pool workers.
+    studio: (id, n) => (id === B && n >= 2 ? barrier.promise.then(() => { throw disconnected(); }) : null),
+  });
+  const out = mkOut();
+  const clock = mkClock();
+
+  const job = await run(mkJob({ onlyIds: [A, B] }), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, { onChange: (j) => { if (j.clips[A]?.status === 'ok') barrier.open(); } });
+
+  assert.equal(job.phase, 'stopped');
+  assert.equal(job.fatal, STOP_REASONS.lostTab);
+  assert.equal(job.clips[A].status, 'ok', 'a finished take keeps its verdict');
+  assert.equal(job.clips[B].status, 'pending', 'an abandoned take is not called failed');
+  assert.ok(job.clips[B].attempts <= 1, 'a dead port is not retried three times');
+  assert.equal(resultOf(out).ok, 1);
+});
+
+// ───────────────────────────────────────────── 19. Stop lands inside one poll
+
+test('Stop ends a run whose takes are still rendering within one poll gap, not at the URL deadline', async () => {
+  // waitWavUrl used to ignore the signal entirely, so pressing Stop while every take was still
+  // `processing` left the pool polling for the whole 4-minute URL budget — 80 sleeps per clip.
+  const controller = new AbortController();
+  const client = fakeClient({
+    completeFromListCall: 1,
+    studio: (id, n) => (n >= 2 ? { ok: true, status: 'processing' } : null),
+  });
+  const out = mkOut();
+  const clock = mkClock();
+
+  const job = await run(mkJob(), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+    signal: controller.signal,
+  }, {
+    onChange: (j) => { if (j.phase === 'downloading' && !controller.signal.aborted) controller.abort(); },
+  });
+
+  assert.equal(job.phase, 'stopped');
+  const pollGaps = clock.slept.filter((ms) => ms === 3000).length;
+  assert.ok(pollGaps <= 6, `at most one poll gap per in-flight worker, got ${pollGaps}`);
+  assert.ok(out.files.has(RESULT));
+});
+
+// ───────────────────────────────────────────── 20. the row can say "Downloading"
+
+test('each attempt announces itself before it starts, so a take in flight is not painted as queued', async () => {
+  // Without this the UI can only say "Queued" for every pending take, which is indistinguishable
+  // from a stalled pool — the commonest way a working run is reported as hung.
+  const client = fakeClient({ completeFromListCall: 1 });
+  const out = mkOut();
+  const clock = mkClock();
+  let announced = false;
+
+  await run(mkJob({ onlyIds: [A] }), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, {
+    onChange: (j) => {
+      const c = j.clips[A];
+      if (c && c.status === 'pending' && c.attempts === 1) announced = true;
+    },
+  });
+
+  assert.equal(announced, true, 'attempt 1 is visible while the take is still pending');
+});
+
+// ───────────────────────────────────────────── 21. a broken renderer is not a broken download
+
+test('an onChange that throws is recorded in the log and charged to nobody — least of all the transfer', async () => {
+  // onChange is called from inside the per-clip try/catch, so a renderer that throws used to be
+  // reported to the user as a failed download, complete with two retries and the allowance they
+  // might spend. The engine cannot fix the UI; it can refuse to blame the file for it.
+  const client = fakeClient({ completeFromListCall: 1 });
+  const out = mkOut();
+  const clock = mkClock();
+
+  const job = await run(mkJob({ onlyIds: [A] }), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, { onChange: () => { throw new Error('renderer exploded'); } });
+
+  assert.equal(job.clips[A].status, 'ok');
+  assert.equal(job.phase, 'done');
+  assert.ok(job.log.some((l) => /renderer exploded/.test(l.msg)), 'the failure is on the record');
+  assert.equal(job.log.filter((l) => /renderer exploded/.test(l.msg)).length, 1,
+    'recorded once: re-reporting it through the same broken onChange would recurse');
+});
+
+// ───────────────────────────────────────────── 22. the UI has a word for every stop reason
+
+test('every structured stop reason the engine can set appears in ui.mjs — an unmapped one shows raw English', () => {
+  // job.fatal is normally a sentence; these two are TOKENS the renderer maps to a translated
+  // instruction ("reconnect, then press Resume"). A reason added here and not there would put the
+  // engine's internal English on the screen of a 繁體中文 user.
+  const ui = fs.readFileSync(UI_PATH, 'utf8');
+  for (const reason of Object.values(STOP_REASONS)) {
+    assert.ok(ui.includes(`'${reason}'`), `ui.mjs does not map the stop reason ${reason}`);
+  }
 });

@@ -242,3 +242,75 @@ test('wav-source imports only the pure core, logs nothing, and hard-codes no hos
   // §0 principle 1: paths are relative and the client owns the host — no url is ever built here.
   assert.equal(/https?:\/\//.test(src.replace(/^\s*\*.*$/gm, '')), false, 'no url literals');
 });
+
+// ───────────────────────────────────────────────── waitWavUrl · the user pressed Stop
+
+test('an already-aborted signal ends the wait before the first poll, so Stop is not a four-minute wait', async () => {
+  // Without this the engine's only abort check is between ATTEMPTS, and an attempt parked in this
+  // loop runs the whole URL_WAIT_MS budget — the user watches a "Stopped" button do nothing for
+  // four minutes and concludes the extension is hung.
+  const c = fakeClient({ [STUDIO('abc')]: [{ ok: true, status: 'processing' }] });
+  const clock = fakeClock();
+  const ac = new AbortController();
+  ac.abort();
+
+  await assert.rejects(
+    () => waitWavUrl(c, 'studio', 'abc', { sleep: clock.sleep, now: clock.now, signal: ac.signal }),
+    (e) => e.name === 'AbortError',
+  );
+  assert.deepEqual(c.calls, [], 'not one API call is spent on a run that is already over');
+});
+
+test('an abort during a poll ends the wait before the next sleep, not at the deadline', async () => {
+  const ac = new AbortController();
+  const c = fakeClient({ [STUDIO('abc')]: [{ ok: true, status: 'processing' }] });
+  const inner = c.apiRetry.bind(c);
+  c.apiRetry = (p, init) => {
+    ac.abort();                       // the user presses Stop while this poll is in flight
+    return inner(p, init);
+  };
+  const clock = fakeClock();
+
+  await assert.rejects(
+    () => waitWavUrl(c, 'studio', 'abc', { sleep: clock.sleep, now: clock.now, signal: ac.signal }),
+    (e) => e.name === 'AbortError',
+  );
+  assert.equal(c.calls.length, 1, 'one poll, then out');
+  assert.deepEqual(clock.slept, [], 'the 3 s poll gap is never entered');
+});
+
+test('legacy: an abort ends that wait too — both routes answer Stop the same way', async () => {
+  const ac = new AbortController();
+  const c = fakeClient({ [LEGACY_WAIT('abc')]: [{ __error: 404 }] });
+  const inner = c.apiRetry.bind(c);
+  c.apiRetry = (p, init) => { ac.abort(); return inner(p, init); };
+  const clock = fakeClock();
+
+  await assert.rejects(
+    () => waitWavUrl(c, 'legacy', 'abc', { sleep: clock.sleep, now: clock.now, signal: ac.signal }),
+    (e) => e.name === 'AbortError',
+  );
+  assert.deepEqual(clock.slept, []);
+});
+
+// ─────────────────────────────────────────── waitWavUrl · the session, not the render
+
+test('studio: a 401 is a signed-out session and says so in a code — "render failed" would be a lie', async () => {
+  // The engine branches on the code: a signed-out run must stop as resumable, whereas a genuine
+  // render failure is this one clip's problem and the rest of the batch carries on.
+  const c = fakeClient({ [STUDIO('abc')]: [{ __error: 401, body: 'no-token' }] });
+  const clock = fakeClock();
+  await assert.rejects(
+    () => waitWavUrl(c, 'studio', 'abc', { sleep: clock.sleep, now: clock.now }),
+    (e) => e.code === 'not-logged-in' && /401/.test(e.message),
+  );
+});
+
+test('legacy: a 401 carries the same code, so neither route can strand a signed-out run', async () => {
+  const c = fakeClient({ [LEGACY_WAIT('abc')]: [{ __error: 401, body: 'no-token' }] });
+  const clock = fakeClock();
+  await assert.rejects(
+    () => waitWavUrl(c, 'legacy', 'abc', { sleep: clock.sleep, now: clock.now }),
+    (e) => e.code === 'not-logged-in',
+  );
+});
