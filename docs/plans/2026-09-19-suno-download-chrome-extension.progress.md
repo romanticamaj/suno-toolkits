@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T09:43:00.160Z
+更新：2026-09-19T09:57:18.701Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -11,8 +11,8 @@
 | 1.2 | done | 1 | 7a111b6 | opus ✓ / sonnet ✓ | zip 19 entries、解壓 headless 可載入 |
 | 1.3 | done | 1 | 995c138 | opus ✓ / sonnet ✓ | E2E 3 案例 3 s；V-E2E-1 留 2.1 |
 | 2.1 | done | 1 | 9554de2 | opus ✓ / sonnet ✓ | V-E2E-1 = 是；tabs.query({url}) 靠 host permission 可用 |
-| 2.2 | in-progress | 1 | | | |
-| 2.3 | todo | | | | |
+| 2.2 | done | 1 | b347f72 | opus ✓ / sonnet ✓ | 真實 bridge 整合 A/B/C 三情境通過；只重連不重送 in-flight |
+| 2.3 | in-progress | 1 | | | |
 | 3.1 | todo | | | | |
 | 3.2 | todo | | | | |
 | 3.3 | todo | | | | |
@@ -64,6 +64,8 @@
 - mock-suno.mjs 未涵蓋 legacy 端點（POST /api/gen/{id}/convert_wav/、GET /api/gen/{id}/wav_file/），落到 404 而 interpretLegacyPoll 把 404 當 wait；若後續 E2E 要走 legacy 需補。Node 整合測試用 fake-suno.mjs，不受影響。
 - Task 2.2 / 5.1：cs-bridge.js:42-49 的 header 合併用物件展開，若 init.headers 帶不同大小寫的 C18 key（如 Authorization）會變成 "Bearer a, Bearer b"；SunoClient 只傳小寫 key 或不傳 headers；更穩的做法是 new Headers(init.headers) 後逐項 .set() C18 值（一行）。
 - Task 6.2：隱私權政策可直接引用 cs-main.js 頭註解；建議補一句「只讀取當前使用者自己的 session token、只用於代表使用者呼叫 Suno API、不儲存不外傳」。
+- E2E harness 限制（Task 2.2 驗收發現）：由 chrome.tabs.create 開出的分頁會先於 Playwright attach 導覽，context.route 攔不到，會載到真 suno.com（未登入 → no-token）。所有 E2E 都要**先用 context.newPage() 開 mock suno.com 分頁**再讓 SunoClient.connect()，或在 connect 後對新分頁 goto 一次讓 route 生效。Task 2.3/5.1 的 E2E 依此設計。
+- SunoClient ping 最壞牆鐘約 40 s（500 ms timeout + 500 ms sleep × 40），非字面 20 s；UI 顯示「連線中」即可，不算缺陷。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
