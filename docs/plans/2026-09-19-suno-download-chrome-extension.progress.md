@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T11:14:14.256Z
+更新：2026-09-19T11:36:07.850Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -18,8 +18,8 @@
 | 3.3 | done | 1 | 311c112 | opus ✓ / sonnet ✓ | throw 文案與 Node 逐字相同；無快取 |
 | 3.4 | done | 1 | 288ada4 | opus ✓ / sonnet ✓ | 21 整合案例；並行 6 實測；abort 深查通過 |
 | 3.5 | done | 1 | 20b86ea | opus ✓ / sonnet ✓ | sample-synthetic；結果檔 key 順序雙向釘住 |
-| 4.1 | in-progress | 1 | | | |
-| 4.2 | todo | | | | |
+| 4.1 | done | 1 | 6126ea0 | opus ✓ / sonnet ✓ | DESIGN.md 定案；截圖已由 orchestrator 目視 |
+| 4.2 | in-progress | 1 | | | |
 | 4.3 | todo | | | | |
 | 5.1 | todo | | | | |
 | 5.2 | todo | | | | |
@@ -84,6 +84,8 @@
 - Task 5.2（引擎失敗語意）：engine.mjs 的 emit/note 同步呼叫 onChange；若 app 端 onChange 拋例外且發生在 download() 的 try 內，會被當成傳輸失敗並刪掉剛驗證完的檔。修法：引擎把 onChange 包 try/catch（記 log 事件），或明訂 onChange 不得拋。另：`version` deps 未使用（清掉或用於 job.client）；`transferTimeoutMs` 補進 JSDoc；`waitTimeoutMin` 0 會回落 20（UI 最小值設 1）。
 - Task 4.2：fetchWav 用真 fetch 時 abort 一定會 error body，但契約要寫明「abort 必須 error body」（引擎沒把 signal 傳給 pipeTo）。
 - 測試強化（可併入 5.2）：案例 8 斷言 billingReads === 4 以釘住 TRIPWIRE_AFTER 的成員資格（目前改成每檔都查不會紅）。
+- Task 4.3（主題）：瀏覽器在使用者未表態時 prefers-color-scheme 回報 light，所以「暗色預設」實際上是亮色預設。改成 `:root[data-theme]` 三態開關（dark 預設 / light / system），存 chrome.storage.local UI 偏好，放在語言切換旁；DESIGN.md 同步改字。
+- Task 4.3（字串守門）：新增 test/strings.test.mjs——從 ui.mjs 原始碼抽出所有 `S.a.b` 路徑斷言在 en 可解析且非 undefined；加 zh_TW 後斷言兩表 key set 相等（缺 key 會靜默變空白按鈕，E2E 抓不到）。順手：ui.mjs 的 `D${i+1}` 改走 strings（或 header 註明識別碼除外）；未登入時隱藏空的 allowance meter；`note($('#warnings'), '')` 改 replaceChildren；output-dir.e2e.mjs:82-84 縮排；app.html <title> 是未翻譯的第二份 appName。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
