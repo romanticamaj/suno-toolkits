@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T09:57:18.701Z
+更新：2026-09-19T10:07:59.332Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -12,8 +12,8 @@
 | 1.3 | done | 1 | 995c138 | opus ✓ / sonnet ✓ | E2E 3 案例 3 s；V-E2E-1 留 2.1 |
 | 2.1 | done | 1 | 9554de2 | opus ✓ / sonnet ✓ | V-E2E-1 = 是；tabs.query({url}) 靠 host permission 可用 |
 | 2.2 | done | 1 | b347f72 | opus ✓ / sonnet ✓ | 真實 bridge 整合 A/B/C 三情境通過；只重連不重送 in-flight |
-| 2.3 | in-progress | 1 | | | |
-| 3.1 | todo | | | | |
+| 2.3 | done | 1 | 6dafcf8 | opus ✓ / sonnet ✓ | live-pending: L-1 真機 Doctor；D1 失敗的 skip 邏輯無測試覆蓋（非阻斷） |
+| 3.1 | in-progress | 1 | | | |
 | 3.2 | todo | | | | |
 | 3.3 | todo | | | | |
 | 3.4 | todo | | | | |
@@ -44,6 +44,14 @@
   ```
   不花 credits、不花 download allowance。
 
+- [ ] L-1（Task 2.3）：真機 Doctor。步驟：
+  1. chrome://extensions → 右上角開「開發人員模式」→「載入未封裝項目」→ 選 D:\ulovemusic\suno-toolkits\extension
+  2. 同一個 Chrome 開分頁登入 https://suno.com（確認已登入）
+  3. 點工具列「WAV Exporter for Suno」圖示 → 按 Run doctor → 把 D1–D7 七列（✓/✗/– 與 detail）整段貼回來
+  4. 預期：D1–D4、D6 ✓；D5 ✗ not implemented until output-dir lands（Task 3.2 才做，屬預期）；D7 –
+  5. 重點：D3。若 ✗ 且 detail 是 HTTP 0 Failed to fetch，代表真實 suno.com 的 CSP 擋了 ISOLATED world 的 fetch → 啟動 §3.2 後備（fetch 移到 cs-main）。請貼 detail 原文。
+  不花 credits、不花 download allowance。
+
 ## 已回填的待驗證事實
 - §3.2 CSP：
 - §3.3 FSA 持久權限提示：
@@ -66,6 +74,7 @@
 - Task 6.2：隱私權政策可直接引用 cs-main.js 頭註解；建議補一句「只讀取當前使用者自己的 session token、只用於代表使用者呼叫 Suno API、不儲存不外傳」。
 - E2E harness 限制（Task 2.2 驗收發現）：由 chrome.tabs.create 開出的分頁會先於 Playwright attach 導覽，context.route 攔不到，會載到真 suno.com（未登入 → no-token）。所有 E2E 都要**先用 context.newPage() 開 mock suno.com 分頁**再讓 SunoClient.connect()，或在 connect 後對新分頁 goto 一次讓 route 生效。Task 2.3/5.1 的 E2E 依此設計。
 - SunoClient ping 最壞牆鐘約 40 s（500 ms timeout + 500 ms sleep × 40），非字面 20 s；UI 顯示「連線中」即可，不算缺陷。
+- Task 5.1 或任何再碰 suno-client.mjs 的 task：#ping 把 bridge 回的 version 保留下來讓 Doctor D1 顯示 bridge 真實版本（現在取 manifest，偵測不到舊 content script）。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
