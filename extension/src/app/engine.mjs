@@ -241,7 +241,34 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
         const res = await fetchWav(url, { signal: transferSignal() });
         if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 'no response'}`);
         if (!res.body) throw new Error(`HTTP ${res.status} with an empty body`);
-        await res.body.pipeTo(await out.writeStream(wavName));
+
+        // Opening the stream is the one failure in here that RETRYING CANNOT CHANGE. planFiles has
+        // already capped the length (core/naming.mjs) and sanitised the characters, so what is left
+        // is a name the folder itself refuses — Chrome throws `TypeError: Name is not allowed.` out
+        // of getFileHandle, and NotAllowedError/TypeMismatchError out of createWritable. Three
+        // attempts would mint three signed URLs, spend nine seconds of backoff and hear the same
+        // answer about the same name, so this one is settled on the spot. The message names the
+        // file, because "which one?" is the only question the user can act on; ui.mjs matches it
+        // from the front to say so in their language.
+        let stream;
+        try {
+          stream = await out.writeStream(wavName);
+        } catch (e) {
+          // Whether an entry was created before the throw depends on which of the two calls failed,
+          // so it is cleaned up unconditionally rather than guessed at.
+          try {
+            await out.remove(wavName);
+          } catch { /* nothing was created, which is the outcome we wanted */ }
+          // The body would otherwise sit unread behind a connection nothing is going to close.
+          try {
+            await res.body.cancel();
+          } catch { /* already closed, or not cancellable */ }
+          const why = `filename rejected by filesystem: ${wavName}`;
+          emit({ type: 'clip', id: p.id, patch: { status: 'failed', error: why, attempts: attempt } });
+          note(`${p.file}: ${why} (${msgOf(e)})`, 'error');
+          return;
+        }
+        await res.body.pipeTo(stream);
 
         const st = await out.stat(wavName);
         if (!st) throw new Error('the file did not land in the output folder');

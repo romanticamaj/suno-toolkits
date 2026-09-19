@@ -96,7 +96,10 @@ const ERROR_TEXT = [
   [/^convert_wav HTTP (401|403)$/, (S) => S.errors.wavNeedsPaid],
   [/^status=/, (S) => S.errors.stillRendering],
   [/^not attempted — quota tripwire$/, (S) => S.errors.tripwire],
-  [/filename rejected by filesystem/, (S) => S.errors.filenameRejected],
+  // engine.mjs's worker, where `out.writeStream` throws: the sentence is that prefix followed by
+  // `: <name>`, so the anchor is what keeps this from relabelling any other error that happens to
+  // quote the phrase.
+  [/^filename rejected by filesystem: /, (S) => S.errors.filenameRejected],
   [/^not attempted$/, (S) => S.errors.notAttempted],
 ];
 

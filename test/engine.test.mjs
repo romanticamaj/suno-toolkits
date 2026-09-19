@@ -955,3 +955,65 @@ test('every structured stop reason the engine can set appears in ui.mjs — an u
     assert.ok(ui.includes(`'${reason}'`), `ui.mjs does not map the stop reason ${reason}`);
   }
 });
+
+// ───────────────────────────────────────────── 23. a filename the filesystem will not take
+
+/**
+ * `mkOut()` plus one name the folder refuses to open a stream for, the way a real
+ * FileSystemDirectoryHandle refuses a reserved or otherwise illegal name: Chrome throws
+ * `TypeError('Name is not allowed.')` from `getFileHandle`, and `NotAllowedError` /
+ * `TypeMismatchError` from `createWritable`. planFiles has already capped the LENGTH (Task 0.1),
+ * so what is left here is the shape of the name, which no amount of retrying can change.
+ */
+function mkOutRejecting(name, error) {
+  const out = mkOut();
+  const openStream = out.writeStream;
+  out.writeStream = async (n) => {
+    if (n === name) throw error();
+    return openStream(n);
+  };
+  return out;
+}
+
+test('a filename the folder refuses fails that take once — retrying a name cannot change it', async () => {
+  const client = fakeClient({ completeFromListCall: 1 });
+  const out = mkOutRejecting(wav(A), () => new TypeError('Name is not allowed.'));
+  const clock = mkClock();
+
+  const job = await run(mkJob(), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, {});
+
+  assert.equal(job.clips[A].status, 'failed');
+  assert.equal(job.clips[A].error, `filename rejected by filesystem: ${wav(A)}`);
+  // The whole point: one attempt. Three would spend six seconds of backoff and two more signed
+  // URLs to be told the same thing by the same folder about the same name.
+  assert.equal(job.clips[A].attempts, 1);
+  assert.equal(client.studioPolls.get(A), 2, 'one kickOff and one URL — the name was never asked for twice');
+  assert.deepEqual(clock.slept, [], 'no retry backoff is spent on a verdict that cannot change');
+
+  for (const id of [B, C, D]) assert.equal(job.clips[id].status, 'ok', `${id} is unaffected`);
+  assert.equal(out.files.has(json(A)), false, 'a refused name gets no sidecar either');
+  assert.equal(job.phase, 'done', 'one impossible name is not a failed run');
+  const result = resultOf(out);
+  assert.equal(result.failed, 1);
+  assert.equal(result.ok, 3);
+});
+
+test('a DOMException from createWritable is the same verdict — the two Chrome throws are one case', async () => {
+  const client = fakeClient({ completeFromListCall: 1 });
+  const out = mkOutRejecting(wav(B), () => new DOMException('name not allowed', 'NotAllowedError'));
+  const clock = mkClock();
+
+  const job = await run(mkJob(), {
+    client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, {});
+
+  assert.equal(job.clips[B].status, 'failed');
+  assert.equal(job.clips[B].error, `filename rejected by filesystem: ${wav(B)}`);
+  assert.equal(job.clips[B].attempts, 1);
+  assert.equal(client.studioPolls.get(B), 2);
+  assert.deepEqual(clock.slept, []);
+  for (const id of [A, C, D]) assert.equal(job.clips[id].status, 'ok');
+  assert.equal(resultOf(out).failed, 1);
+});
