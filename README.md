@@ -114,10 +114,13 @@ The E2E suite runs the extension against a mocked `suno.com`, studio-api and WAV
 spends a download from your account. Branded Chrome and the headless shell both refuse
 `--load-extension`, which is why `playwright install chromium` is a separate step.
 
-`test:e2e` pins `--test-concurrency=3`. Node's default is one worker per core, and each E2E test
-launches its own Chrome — on a 24-core machine that oversubscribes badly enough that a test times
-out rather than fails (measured: 18s at 3, 41s serial, and a spurious 122s timeout at the default).
-Use `--test-concurrency=1` on a loaded or single-core CI runner; it is slower but never flakes.
+`test:e2e` pins `--test-concurrency=3`. Node's default is one worker per core and each E2E test
+launches its own Chrome, so on a 24-core machine the default oversubscribes badly enough that
+tests *time out* rather than fail — which reads as a broken extension, not a busy machine.
+Measured over four runs: ~18s at 3, ~40s serial, and a spurious 122s timeout at the default.
+Three is the compromise and it still flaked once out of three runs while the desktop was under
+heavy load. **On CI, or whenever a timeout looks suspicious, re-run with `--test-concurrency=1`**
+— it has never flaked, and 40s is a cheap way to tell a real failure from a starved one.
 
 Packaging the extension:
 
