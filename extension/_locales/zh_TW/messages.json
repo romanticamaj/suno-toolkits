@@ -1,0 +1,4 @@
+{
+  "extName": { "message": "WAV Exporter for Suno" },
+  "extDesc": { "message": "把你自己的 Suno 歌曲以無損 WAV 加完整 metadata 下載到你選的資料夾。非 Suno 官方工具。" }
+}

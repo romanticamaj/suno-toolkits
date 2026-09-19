@@ -13,3 +13,6 @@ _submit_result.dryrun.json
 _download_result.json
 _submit_failure_*.json
 _submit_failure_*.png
+
+# dist/ holds the packed .zip built for the Chrome Web Store; never committed.
+dist/

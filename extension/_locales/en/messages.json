@@ -1,0 +1,4 @@
+{
+  "extName": { "message": "WAV Exporter for Suno" },
+  "extDesc": { "message": "Download your own Suno songs as lossless WAV with full metadata, into a folder you choose. Not affiliated with Suno." }
+}
