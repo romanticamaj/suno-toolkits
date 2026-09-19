@@ -349,6 +349,14 @@ function brief(p) {
  * registered yet when the first check runs.
  *
  * State (TRIPWIRE_AFTER / tripwireFired / tripped) lives in the top block — see the note there.
+ *
+ * The re-read has to be shape-checked HERE, before core's `tripwire()` sees it. That function
+ * compares two numbers with `!(spent > 0)`, so a `download_usage` that came back `{}` or
+ * non-numeric mid-batch yields `spent = NaN` and does NOT trip — the batch would keep spending
+ * while nobody can tell whether downloads are being charged. The pre-core version stopped in that
+ * case only by accident (its `spent <= 0` is false for NaN, so it fired with a "NaN download(s)
+ * charged" message); this guard keeps the same outcome — stop — and says why instead. Unreadable
+ * billing = stop, the same rule `billingShape` is built around.
  */
 async function checkQuotaTripwire(doneCount) {
   if (tripped || FORCE || !usageBefore || wavPath_ !== 'studio') return;
@@ -358,6 +366,12 @@ async function checkQuotaTripwire(doneCount) {
   const bill = await apiRetry(page, '/api/billing/info/');
   const now = bill && !bill.__error ? bill.download_usage : null;
   if (!now) return;               // a transient read failure is not evidence of charging
+  if (typeof now.current_period_downloads_used !== 'number') {
+    tripped = `billing re-read is unreadable (download_usage.current_period_downloads_used is not a number) ` +
+      `— stopping rather than guessing whether downloads are being charged`;
+    console.error(`\n✗ ${tripped}\n`);
+    return;
+  }
   const t = tripwire({ before: usageBefore, now });
   if (!t.tripped) return;
   const spent = t.spent;

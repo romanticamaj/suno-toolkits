@@ -322,3 +322,19 @@ test('download.mjs imports its pure logic from lib/download-core.mjs — no seco
   assert.match(src, /from '\.\.\/\.\.\/\.\.\/lib\/download-core\.mjs'/);
   assert.doesNotMatch(src, /^function (planFiles|sanitize|applyOnly|readEmbeddedId|checkWavSize|fmtDur|verifyWav)\b/m);
 });
+
+test('download.mjs shape-checks the tripwire billing re-read before calling tripwire() — drift must stop, not guess', () => {
+  // Task 0.3 round 2. core's tripwire() uses `!(spent > 0)`, which is FALSE-y for NaN: a re-read
+  // that comes back `{}` or non-numeric would NOT trip, and the batch would keep spending the
+  // period's allowance while nobody can tell whether downloads are being charged. The pre-core
+  // download.mjs stopped in that case only by accident (`spent <= 0` is false for NaN). The CLI
+  // must therefore guard the shape itself, at the call site, before core sees it.
+  const src = fs.readFileSync(path.join(HERE, '..', 'skills', 'suno-download', 'scripts', 'download.mjs'), 'utf8');
+  const start = src.indexOf('async function checkQuotaTripwire');
+  assert.ok(start > 0, 'checkQuotaTripwire is gone from download.mjs');
+  const block = src.slice(start, src.indexOf('\n}', start));
+  assert.ok(
+    block.includes("typeof now.current_period_downloads_used !== 'number'"),
+    'checkQuotaTripwire no longer shape-checks the re-read; a NaN diff would silently NOT trip',
+  );
+});
