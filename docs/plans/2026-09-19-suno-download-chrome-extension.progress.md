@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T13:50:50.176Z
+更新：2026-09-19T13:58:55.330Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -24,8 +24,8 @@
 | 5.1 | done | 1 | f4a7f3d | opus ✓ / sonnet ✓ | 斷線 2.3 s 內 stopped；abort 0.07 s；401 重試；Downloading；plugin.json 0.11.0 |
 | 5.2 | done | 1 | 0bd58fe | opus ✓ / sonnet ✗→裁決通過 | sonnet 的唯一 finding：ui.mjs:99 filenameRejected 規則無來源——它是 5.4 預接（brief 明列）；5.4 必補 engine 來源、正則錨定 ^、註解與測試。plugin.json 0.12.0 |
 | 5.3 | human-pending | | | | 程式路徑已在 4.3/5.1 完成（restoreFsaDir needsGesture → 重新授權 → 續傳）；只剩真機 QA，見待站長 |
-| 5.4 | in-progress | 1 | | | |
-| 6.1 | todo | | | | |
+| 5.4 | done | 1 | d4aa500 | opus ✓ / sonnet ✓ | OPFS 對 . / .. / a/b / 空名丟 TypeError 實測；5.2 finding 三項補齊 |
+| 6.1 | in-progress | 1 | | | |
 | 6.2 | todo | | | | |
 | 6.3 | todo | | | | |
 | 6.4 | todo | | | | |
@@ -78,6 +78,7 @@
 - 測試強化（可併入 3.5 或 5.2）：checkWavSize 上界 1.05 尚無測試；readEmbeddedId 的奇數 pad byte 需 make-wav 產生奇數長度 top-level chunk 才能釘住。
 - Task 2.1：test/extension-manifest.test.mjs 的「extension/ 零 http(s):// 字串」守門目前只排除 manifest.json；cs-bridge.js 會含 https://studio-api-prod.suno.com，需把例外放寬為「manifest.json + cs-bridge.js（或一個明確列名的 constants 檔）」，不要刪掉這條測試。
 - Task 1.3（E2E harness）：Playwright 載入 unpacked extension 必須 channel:'chromium' + ignoreDefaultArgs:['--disable-extensions']；品牌 Chrome 151 與 headless shell 都拒絕 --load-extension。headless:true 可用。
+- Task 6.3（打包）：zip **必須排除** `extension/store/**` 與 `extension/*.md`（DESIGN.md、store 文件不該進商店包）；check:ext 的檔案計數會因此變動，測試同步調整。
 - Task 6.3（打包）：build-extension.mjs 的 assertZipShape 應加「check() 走訪到的檔案集合 == zip entries」雙向比對（目前只斷言不該有什麼）；--root 缺值要給清楚錯誤；zip entry 名解碼應看 general-purpose bit 11；Windows 分支 -Command 字串內插對含單引號路徑不安全（改用 '' 跳脫或 -EncodedCommand）。
 - mock-suno.mjs 未涵蓋 legacy 端點（POST /api/gen/{id}/convert_wav/、GET /api/gen/{id}/wav_file/），落到 404 而 interpretLegacyPoll 把 404 當 wait；若後續 E2E 要走 legacy 需補。Node 整合測試用 fake-suno.mjs，不受影響。
 - Task 2.2 / 5.1：cs-bridge.js:42-49 的 header 合併用物件展開，若 init.headers 帶不同大小寫的 C18 key（如 Authorization）會變成 "Bearer a, Bearer b"；SunoClient 只傳小寫 key 或不傳 headers；更穩的做法是 new Headers(init.headers) 後逐項 .set() C18 值（一行）。
