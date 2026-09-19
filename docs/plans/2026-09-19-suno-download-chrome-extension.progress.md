@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T10:42:35.921Z
+更新：2026-09-19T11:05:06.284Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -16,8 +16,8 @@
 | 3.1 | done | 2 | c06827c, d157ce6 | opus ✓ / sonnet ✓ | 第 2 輪：acquireActive 回讀確認 + 承認 storage.local 無 CAS；schema 無 force/legacy |
 | 3.2 | done | 1 | 85e36bc | opus ✓ / sonnet ✓ | OPFS 30 MB 寫入 87 ms；FSA 實機留 5.3 |
 | 3.3 | done | 1 | 311c112 | opus ✓ / sonnet ✓ | throw 文案與 Node 逐字相同；無快取 |
-| 3.4 | in-progress | 1 | | | |
-| 3.5 | todo | | | | |
+| 3.4 | done | 1 | 288ada4 | opus ✓ / sonnet ✓ | 21 整合案例；並行 6 實測；abort 深查通過 |
+| 3.5 | in-progress | 1 | | | |
 | 4.1 | todo | | | | |
 | 4.2 | todo | | | | |
 | 4.3 | todo | | | | |
@@ -79,6 +79,9 @@
 - Task 3.4（引擎）：HandleOutputDir.writeStream() 一呼叫就建立 0-byte entry，abort 不會刪；引擎在每次下載失敗與 AbortSignal 中止時都要對進行中的檔 out.remove()，resume 時 {size:0} 會被 verifyWav 的 too small 判失敗而重下載（C7 仍成立）。output-dir.mjs:107-109 註解「leaves … or nothing」對新檔名不實，順手改字。
 - Task 5.1（或任何再碰 doctor.mjs 的 task）：新增 test/doctor.test.mjs 用注入的假 chrome/client/outputDir 釘住 D5 五種 detail（needsGesture、granted 目前無測試）與 D1 失敗後 D2–D4 的 skip。
 - Task 3.5 或 5.x：test/e2e/output-dir.e2e.mjs:31 的 .replaceAll('export ', '') 改成 .replace(/^export /gm, '')。
+- Task 5.2（引擎失敗語意）：engine.mjs 的 emit/note 同步呼叫 onChange；若 app 端 onChange 拋例外且發生在 download() 的 try 內，會被當成傳輸失敗並刪掉剛驗證完的檔。修法：引擎把 onChange 包 try/catch（記 log 事件），或明訂 onChange 不得拋。另：`version` deps 未使用（清掉或用於 job.client）；`transferTimeoutMs` 補進 JSDoc；`waitTimeoutMin` 0 會回落 20（UI 最小值設 1）。
+- Task 4.2：fetchWav 用真 fetch 時 abort 一定會 error body，但契約要寫明「abort 必須 error body」（引擎沒把 signal 傳給 pipeTo）。
+- 測試強化（可併入 5.2）：案例 8 斷言 billingReads === 4 以釘住 TRIPWIRE_AFTER 的成員資格（目前改成每檔都查不會紅）。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
