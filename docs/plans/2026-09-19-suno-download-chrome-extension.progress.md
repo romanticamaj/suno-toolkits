@@ -34,7 +34,14 @@
 
 ## 待站長（human-pending）
 - [ ] L-2（Task 0.3）：dry-run 檔名清單比對，改前 2f71355 vs 改後 HEAD。PowerShell，在 repo 根目錄，<workspace> 換成任一已知 workspace，兩次用同一個 --out：
-  
+  ```powershell
+  git checkout 2f71355 -- skills/suno-download/scripts/download.mjs
+  node skills/suno-download/scripts/download.mjs "<workspace>" --out "$env:TEMPdl-cmp" --dry-run > "$env:TEMPdry-before.txt" 2>&1
+  git checkout HEAD -- skills/suno-download/scripts/download.mjs
+  node skills/suno-download/scripts/download.mjs "<workspace>" --out "$env:TEMPdl-cmp" --dry-run > "$env:TEMPdry-after.txt" 2>&1
+  Compare-Object (Get-Content "$env:TEMPdry-before.txt") (Get-Content "$env:TEMPdry-after.txt")   # 預期無輸出
+  git status --porcelain   # 預期空
+  ```
   不花 credits、不花 download allowance。
 
 ## 已回填的待驗證事實
