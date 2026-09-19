@@ -47,7 +47,11 @@ test('locales: en and zh_TW define exactly the same message keys', () => {
 
 // §6 審核風險：零遠端程式碼、零 CDN。The cheapest way to keep that true is to forbid
 // any absolute URL from appearing in shipped extension sources at all; manifest.json is
-// the single exception because host_permissions must name the two origins we fetch from.
+// exempt because host_permissions must name the two origins we fetch from, and cs-bridge.js
+// because the studio-api base URL has to live somewhere — see the next test, which pins that
+// exemption down to exactly one host so it cannot quietly become a CDN loophole.
+const URL_EXEMPT = new Set(['manifest.json', 'cs-bridge.js']);
+
 test('extension sources contain no absolute URLs (no remote code, no CDN)', () => {
   const root = 'extension';
   const offenders = [];
@@ -55,10 +59,43 @@ test('extension sources contain no absolute URLs (no remote code, no CDN)', () =
     const p = path.join(root, rel);
     if (!fs.statSync(p).isFile()) continue;
     if (!/\.(html|css|js|mjs|json)$/.test(rel)) continue;
-    if (path.basename(rel) === 'manifest.json') continue;
+    if (URL_EXEMPT.has(path.basename(rel))) continue;
     if (/https?:\/\//.test(fs.readFileSync(p, 'utf8'))) offenders.push(rel);
   }
   assert.deepEqual(offenders, []);
+});
+
+test('cs-bridge.js names exactly one remote host, and it is studio-api', () => {
+  const src = fs.readFileSync('extension/cs-bridge.js', 'utf8');
+  const hosts = [...new Set((src.match(/https?:\/\/[^'"\s`)]+/g) || []))];
+  assert.deepEqual(hosts, ['https://studio-api-prod.suno.com']);
+});
+
+// §3.2. Two content scripts, one per world, on suno.com only. A third entry, a wider
+// `matches`, or a world flipped to MAIN would each change what the extension can touch
+// without changing a single line of the permission arrays above.
+test('manifest: exactly two content scripts, suno.com only, one MAIN + one ISOLATED', () => {
+  const cs = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')).content_scripts;
+  assert.equal(cs.length, 2);
+  for (const e of cs) {
+    assert.deepEqual(e.matches, ['https://suno.com/*']);
+    assert.equal(e.run_at, 'document_idle');
+    assert.equal(e.js.length, 1);
+  }
+  assert.deepEqual(cs.map(e => [e.js[0], e.world]), [['cs-main.js', 'MAIN'], ['cs-bridge.js', 'ISOLATED']]);
+});
+
+// Content scripts are classic scripts (MV3 has no module content script), so an `import` is a
+// runtime syntax error that no test but this one would catch. The size cap and the console ban
+// are policy, not style: this is the code that touches the Clerk token, so it must stay small
+// enough to read in one sitting and must never print what it is holding (§0 principle 3).
+test('content scripts stay small, classic, and silent about the token', () => {
+  for (const f of ['cs-main.js', 'cs-bridge.js']) {
+    const src = fs.readFileSync('extension/' + f, 'utf8');
+    assert.ok(src.split('\n').length < 80, `${f} is ${src.split('\n').length} lines`);
+    assert.ok(!/\bimport\s/.test(src) && !/\brequire\(/.test(src), `${f} must be a classic script`);
+    assert.ok(!/console\.log\(/.test(src), `${f} must not log`);
+  }
 });
 
 // U-21. The checks in build-extension.mjs are the same promises as the tests above, but

@@ -9,5 +9,9 @@
   "action": { "default_title": "__MSG_extName__" },
   "background": { "service_worker": "sw.js", "type": "module" },
   "permissions": ["storage"],
-  "host_permissions": ["https://suno.com/*", "https://suno-data-uploads.s3.amazonaws.com/*"]
+  "host_permissions": ["https://suno.com/*", "https://suno-data-uploads.s3.amazonaws.com/*"],
+  "content_scripts": [
+    { "matches": ["https://suno.com/*"], "js": ["cs-main.js"], "world": "MAIN", "run_at": "document_idle" },
+    { "matches": ["https://suno.com/*"], "js": ["cs-bridge.js"], "world": "ISOLATED", "run_at": "document_idle" }
+  ]
 }
