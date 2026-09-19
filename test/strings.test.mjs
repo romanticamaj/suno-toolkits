@@ -100,3 +100,23 @@ test('every S.<path> the renderers ask for resolves in the locale table — an u
   }
   assert.deepEqual([...new Set(missing)], []);
 });
+
+/**
+ * core/naming.mjs returns warnings as `{ kind }` tokens rather than sentences, exactly so the
+ * extension can translate them. A kind added there and not here is the same silent failure as a
+ * missing key: the warnings list renders one empty <li> and the user is never told the workspace
+ * name was dropped from their filenames.
+ */
+test('every warning kind core can return has a sentence in the locale table', () => {
+  const src = fs.readFileSync(path.join(APP_DIR, '..', 'core', 'naming.mjs'), 'utf8');
+  const kinds = [...src.matchAll(/kind:\s*'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(kinds.length > 0, 'naming.mjs should still return structured warnings');
+  // 'prefix-dropped' → clips.warnPrefixDropped, the camel-cased name ui.mjs looks up.
+  const camel = (k) => 'warn' + k.split('-').map((s) => s[0].toUpperCase() + s.slice(1)).join('');
+  for (const k of kinds) {
+    for (const [name, table] of [['en', en], ['zh_TW', zh_TW]]) {
+      assert.equal(typeof table.clips[camel(k)], 'function',
+        `${name}.clips.${camel(k)} is missing for warning kind ${k}`);
+    }
+  }
+});

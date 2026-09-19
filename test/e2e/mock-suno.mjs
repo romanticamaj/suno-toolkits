@@ -16,7 +16,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeWav } from '../helpers/make-wav.mjs';
 
-const STUDIO_READY_URL = id => `https://suno-data-uploads.s3.amazonaws.com/wav/${id}.wav`;
+/** Where the mock tells the app its WAV is. Exported so a per-clip behaviour can still say "ready". */
+export const studioReadyUrl = id => `https://suno-data-uploads.s3.amazonaws.com/wav/${id}.wav`;
+const STUDIO_READY_URL = studioReadyUrl;
 
 /** Turn a behaviour shorthand into the (clipId, callCount) => response function used internally. */
 function behaviourFromSpec(spec) {
@@ -65,6 +67,15 @@ function sunoHtml(loggedIn) {
  * @param {((n:number)=>object|null)} [o.billingBehaviour]  return `{ __http: 401 }` to fail the
  *   n-th billing read (1-based). That is how an expired Clerk token is staged: the bridge mints a
  *   fresh one on the retry, so a run that survives this is a run whose retry actually works.
+ * @param {((clip:object)=>void)|null} [o.clipPatch]  called for every clip in every listing,
+ *   in place, before it is served. One fixture cannot carry a 200-character title as well as the
+ *   ordinary ones — the naming tests read the same file — so the awkward shapes are staged here
+ *   rather than forked into a second fixture that would then drift from the first.
+ * @param {Iterable<string>} [o.truncateClips]  clip ids whose WAV comes back as a 2-second file
+ *   however long the take really is. That is what a half-finished transfer looks like on disk —
+ *   a valid RIFF header and a few seconds of audio — and it is the one failure core/wav.mjs's
+ *   size-against-duration check exists for, so it has to be stageable per clip rather than
+ *   globally: a run where EVERY take is truncated never exercises "some landed, some did not".
  * @param {string|Function} [o.studioBehaviour]  'ready-after:N' | 'rate_limited-then-ready' | 'error' | 'http:403'
  * @returns {Promise<{requests: Array<{method:string,path:string,query:object,headers:object}>,
  *   setStudioBehaviour: (fn: (clipId: string, callCount: number) => object) => void,
@@ -77,6 +88,8 @@ export async function installMockSuno(context, {
   loggedIn = true,
   billingBehaviour = null,
   studioBehaviour = 'ready-after:1',
+  truncateClips = [],
+  clipPatch = null,
 } = {}) {
   const requests = [];
   const studioCalls = new Map();
@@ -86,6 +99,7 @@ export async function installMockSuno(context, {
   // the normal way this happens, and the app's whole re-check path exists for it.
   let signedIn = loggedIn;
   let behaviour = behaviourFromSpec(studioBehaviour);
+  let truncated = new Set(truncateClips);
 
   const fixture = name => JSON.parse(fs.readFileSync(path.join(fixturesDir, name), 'utf8'));
   const json = (route, body, status = 200) =>
@@ -93,6 +107,9 @@ export async function installMockSuno(context, {
 
   /** `'clip'` means "as long as the fixture says this take is" — see the wavSeconds note above. */
   const secondsFor = (clipId) => {
+    // A truncated take is short whatever the fixture says, which is exactly how a cut-off
+    // transfer reads: the header is fine and the bytes stop early.
+    if (truncated.has(clipId)) return 2;
     if (wavSeconds !== 'clip') return wavSeconds;
     for (const pc of fixture('project.page1.json').project_clips) {
       if (pc.clip && pc.clip.id === clipId) return Number(pc.clip.metadata?.duration) || 2;
@@ -141,6 +158,7 @@ export async function installMockSuno(context, {
       // asserted through `requests`, and one clip list keeps the fixtures honest about naming.
       if (page >= 2) return json(route, { project_clips: [], clip_count: 4 });
       const body = fixture('project.page1.json');   // re-read per call, so mutating it is safe
+      if (clipPatch) for (const pc of body.project_clips) if (pc.clip) clipPatch(pc.clip);
       listCalls += 1;
       if (completeAfterListCalls !== null && listCalls > completeAfterListCalls) {
         // `error` is a terminal verdict in Suno's own vocabulary; only the still-rendering
@@ -181,5 +199,7 @@ export async function installMockSuno(context, {
     setStudioBehaviour(fn) { behaviour = behaviourFromSpec(fn); },
     /** Sign the mocked account in or out. Takes effect on the next suno.com page LOAD. */
     setLoggedIn(on) { signedIn = on; },
+    /** Which clips come back truncated from here on — `[]` heals them, which is what a retry needs. */
+    setTruncateClips(ids) { truncated = new Set(ids); },
   };
 }

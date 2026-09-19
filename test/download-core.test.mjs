@@ -96,6 +96,9 @@ test('planFiles: over maxFileChars the workspace prefix is dropped and a warning
   const { plan, warnings } = planFiles([clip('x', 'T'.repeat(170), '2026')], 'WS', { maxFileChars: 175 });
   assert.equal(plan[0].file, 'T'.repeat(170) + '_a');
   assert.equal(warnings.length, 1);
+  // Structured, not prose: core owns the FACT, the two renderers own the sentence. A string here
+  // would be English on a 繁體中文 screen, and the Node runner only ever counts these anyway.
+  assert.deepEqual(warnings[0], { kind: 'prefix-dropped', maxFileChars: 175 });
 });
 
 test('planFiles: within maxFileChars the prefix stays and no warning is raised', () => {

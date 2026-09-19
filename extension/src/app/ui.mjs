@@ -65,6 +65,54 @@ const STOP_TEXT = {
 const msgOf = (e) => String((e && e.message) || e);
 
 /**
+ * core/naming.mjs's structured warnings, in words. Core has no locale and must not grow one, so
+ * it returns `{ kind, ... }` and the sentence is chosen here. test/strings.test.mjs pins every
+ * kind naming.mjs can return to a locale entry, so a new kind fails the suite rather than
+ * rendering an empty bullet on the clips panel.
+ */
+const WARNING_TEXT = {
+  'prefix-dropped': (w, S) => S.clips.warnPrefixDropped(w.maxFileChars),
+};
+
+/**
+ * The engine's per-clip error sentences, matched to a sentence the user can act on.
+ *
+ * These patterns are a deliberate coupling to wording in three files - engine.mjs
+ * (`convert_wav HTTP <n>`, `status=<s>`), core/wav.mjs (`... truncated?`, `a different take is
+ * under this name`) and core/job.mjs (the tripwire's `not attempted` line). The coupling is safe
+ * in one direction only, and that is the direction it is built for: when a sentence drifts the
+ * match stops firing and the MACHINE's own words are shown instead. That is a worse message,
+ * never a wrong one - which is why the fallthrough at the bottom of `describeError` is verbatim
+ * rather than a generic "something went wrong".
+ *
+ * 401 and 403 on the WAV conversion are entitlement, not session: the client has already retried
+ * a 401 with a fresh Clerk token by the time the engine records one (suno-client.mjs apiRetry),
+ * so what is left is an account that may not export WAV. Telling that user to sign in again would
+ * send them round a loop that cannot end.
+ */
+const ERROR_TEXT = [
+  [/truncated\?$/, (S) => S.errors.truncated],
+  [/a different take is under this name$/, (S) => S.errors.differentTake],
+  [/^convert_wav HTTP (401|403)$/, (S) => S.errors.wavNeedsPaid],
+  [/^status=/, (S) => S.errors.stillRendering],
+  [/^not attempted — quota tripwire$/, (S) => S.errors.tripwire],
+  [/filename rejected by filesystem/, (S) => S.errors.filenameRejected],
+  [/^not attempted$/, (S) => S.errors.notAttempted],
+];
+
+/**
+ * @param {string|null} error the engine's own sentence
+ * @param {object} S the live locale table
+ * @returns {string} what to SHOW. The caller keeps `error` on a `title` so the report survives.
+ */
+export function describeError(error, S) {
+  const raw = String(error == null ? '' : error);
+  if (!raw) return '';
+  for (const [re, text] of ERROR_TEXT) if (re.test(raw)) return text(S);
+  return raw;
+}
+
+/**
  * @param {object} deps
  * @param {Document} deps.document
  * @param {object} deps.strings                 the ./strings.mjs module: `pick`, `defaultLang`, `LANGS`
@@ -109,6 +157,10 @@ export function createUi({
     ws: null,
     clips: [],
     plan: [],
+    // planFiles' structured warnings for the workspace on screen. Kept for the same reason as
+    // wsList and outcome: a language switch has to repaint a warning already on the panel, and
+    // it cannot be recomputed without re-listing the workspace.
+    warnings: [],
     picked: new Set(),
     out: null,
     rows: new Map(),      // clip id → { tr, cb, dot, text }
@@ -119,6 +171,8 @@ export function createUi({
     outcome: null,
     // The half-finished job from a previous session, if there is one worth offering back.
     resume: null,
+    // The takes the finished run did not save, for the one button on the closing report.
+    retryIds: [],
     // The billing read, kept rather than only painted, so a repaint does not have to spend a
     // second API call to put the same two numbers back on the screen.
     route: null,
@@ -177,6 +231,7 @@ export function createUi({
     set($('#stat-route .k'), S.run.routeLabel);
     set($('#stat-allow .k'), S.run.allowanceLabel);
     set($('#quota-open'), S.run.quotaOpen);
+    set($('#retry-failed'), S.run.retryFailed);
 
     set($('#doctor summary'), S.doctor.title);
     set($('#doctor-run'), S.doctor.run);
@@ -252,6 +307,7 @@ export function createUi({
     repaintNotes();
     renderWorkspaces(state.wsList);
     renderClips();
+    renderWarnings(state.warnings);
     syncPicks();
     paintResume();
     if (state.job) {
@@ -444,14 +500,16 @@ export function createUi({
     for (const li of $('#workspaces').querySelectorAll('li')) {
       li.classList.toggle('selected', li.dataset.id === w.id);
     }
-    await loadClips(w);
+    return loadClips(w);
   }
 
   // ───────────────────────────────────────────────────────────────── clips
 
+  /** @returns {Promise<boolean>} false when the listing did not land - see `resumeRun`. */
   async function loadClips(w) {
     state.clips = [];
     state.plan = [];
+    state.warnings = [];
     state.picked = new Set();
     state.rows.clear();
     $('#clip-rows').replaceChildren();
@@ -481,30 +539,35 @@ export function createUi({
         },
       );
     } catch (e) {
-      return note($('#clips-note'), () => S.clips.failed(msgOf(e)));
+      note($('#clips-note'), () => S.clips.failed(msgOf(e)));
+      return false;
     }
     // The user may have clicked another workspace while this was in flight.
-    if (!state.ws || state.ws.id !== w.id) return;
+    if (!state.ws || state.ws.id !== w.id) return false;
 
     state.clips = clips;
     const { plan, warnings } = planFiles(clips, w.name, { maxFileChars: MAX_FILE_CHARS });
     state.plan = plan;
+    state.warnings = warnings;
     renderWarnings(warnings);
     note($('#clips-note'), () => (clips.length ? '' : S.clips.empty));
     renderClips();
     pickComplete();
+    return true;
   }
 
   /** M-10: a title long enough to lose its workspace prefix is a surprise unless it is said out loud. */
   function renderWarnings(warnings) {
     const ul = $('#warnings');
     ul.replaceChildren();
-    for (const w of warnings) {
+    for (const w of warnings || []) {
+      const text = WARNING_TEXT[w && w.kind];
+      if (!text) continue;
       const li = document.createElement('li');
-      li.textContent = w;
+      li.textContent = text(w, S);
       ul.append(li);
     }
-    show(ul, warnings.length > 0);
+    show(ul, ul.childElementCount > 0);
   }
 
   /** complete → the meter's green, a hard failure → red, anything else is still working. */
@@ -823,11 +886,15 @@ export function createUi({
       state.painted.set(id, key);
       row.dot.className = `dot ${verdictDot[verdict] || 'muted'}`;
       row.text.textContent = S.run.clipStatus[verdict] || verdict;
-      // Task 5.2 maps engine wording onto user wording. Until then the engine's own sentence is
-      // the true one, and it stays on the row that failed rather than in a dialog that hides
-      // which take it was.
-      if (c.error) row.tr.title = c.error;
-      else row.tr.removeAttribute('title');
+      // The hint on the row is the readable sentence with the engine's own words underneath it:
+      // the first is what tells the user what to do, the second is what they paste into a report.
+      // Both on the row that failed rather than in a dialog that hides which take it was.
+      if (c.error) {
+        const readable = describeError(c.error, S);
+        row.tr.title = readable === c.error ? readable : `${readable}\n${c.error}`;
+      } else {
+        row.tr.removeAttribute('title');
+      }
     }
   }
 
@@ -860,15 +927,27 @@ export function createUi({
 
     const fails = $('#outcome-fails');
     fails.replaceChildren();
+    const retryIds = [];
     if (!dryRun) {
       for (const id of job.order) {
         const c = job.clips[id];
         if (!c || c.status === 'ok' || c.status === 'skipped' || c.status === 'pending') continue;
+        retryIds.push(id);
         const li = document.createElement('li');
-        li.textContent = S.run.failure(`${c.file}${S.clips.wavExt}`, c.error || '');
+        li.textContent = S.run.failure(`${c.file}${S.clips.wavExt}`, describeError(c.error, S));
+        // The engine's own sentence, kept where a report can still get at it. A translated
+        // "needs a paid plan" is what the user acts on; `convert_wav HTTP 403` is what an issue
+        // needs, and throwing it away to make the list read nicely would cost the next debug.
+        if (c.error) li.title = c.error;
         fails.append(li);
       }
     }
+    // Offered for everything the run did not save, the tripwire's `not-attempted` takes included:
+    // those are genuinely retryable, and a tripwire that fires again simply stops again (see §0
+    // principle 2 - there is nothing here that can argue it out of the way).
+    state.retryIds = retryIds;
+    show($('#retry-failed'), retryIds.length > 0);
+    $('#retry-failed').disabled = state.running;
     // The list of filenames says nothing on its own about whether these are the takes that were
     // saved or the ones that were not, so it gets a heading — and only when it has entries.
     const anyFails = fails.childElementCount > 0;
@@ -896,15 +975,25 @@ export function createUi({
     } catch { /* see above: a broken repaint must not be charged to the transfer */ }
   }
 
-  async function startRun({ dryRun }) {
-    if (state.running || !state.out || !state.picked.size || !state.ws) return;
+  /**
+   * @param {object} o
+   * @param {boolean} o.dryRun
+   * @param {string[]} [o.onlyIds] a narrower selection than the ticks - "retry the failures".
+   *   §0 principle 2: this is the SAME run down the SAME path, only shorter. There is no flag
+   *   here that changes the route, the guard or the tripwire, and engine C7 skips anything
+   *   already verified on disk, so re-running a selection costs nothing for what is saved.
+   */
+  async function startRun({ dryRun, onlyIds = null }) {
+    const ids = onlyIds && onlyIds.length
+      ? onlyIds.filter((id) => state.rows.has(id)) : [...state.picked];
+    if (state.running || !state.out || !ids.length || !state.ws) return;
     note($('#run-note'), '');
 
     const opts = optionsFromForm();
     const job = newJob({
       workspace: { id: state.ws.id, name: state.ws.name },
       outDirName: state.out.name,
-      options: { onlyIds: [...state.picked], wait: opts.wait, waitTimeoutMin: opts.waitTimeoutMin, dryRun },
+      options: { onlyIds: ids, wait: opts.wait, waitTimeoutMin: opts.waitTimeoutMin, dryRun },
       version,
       now: runtime.now(),
       id: runtime.newJobId(),
@@ -929,9 +1018,15 @@ export function createUi({
       if (!mine) return note($('#run-note'), () => S.run.busy);
     }
 
+    // The ticks follow the run, so the count under the table and the summary agree about what is
+    // being exported. A retry narrows both; it never runs more than the user can see.
+    state.picked = new Set(ids);
+    syncPicks();
+
     state.painted.clear();
     state.job = job;
     $('#clips').classList.add('has-run');
+    show($('#retry-failed'), false);
     show($('#outcome'), false);
     show($('#quota'), false);
     show($('#progress'), true);
@@ -1125,12 +1220,22 @@ export function createUi({
     // The stored job holds only an id and a name. Preferring the live row matters because the
     // shelf's own object is what selectWorkspace highlights and what loadClips pages through.
     const ws = state.workspaces.find((w) => w.id === job.workspace.id) || job.workspace;
-    await selectWorkspace(ws);
+    const listed = await selectWorkspace(ws);
 
+    // 5.1 Finding 1: a resume pressed before the suno.com tab is back cannot list the workspace,
+    // and the banner had already been taken down by then - so the one route back to the unfinished
+    // job disappeared on the very press meant to use it, and only a page reload brought it back.
+    // The offer is spent when a run actually starts, and not before.
+    const wanted = new Set(job.order);
     // loadClips ends on the default selection (everything finished); the resume's selection is
     // what the interrupted run was told to do, minus anything that has since left the workspace.
-    const wanted = new Set(job.order);
-    state.picked = new Set(state.plan.filter((pl) => wanted.has(pl.id)).map((pl) => pl.id));
+    const picked = listed ? state.plan.filter((pl) => wanted.has(pl.id)).map((pl) => pl.id) : [];
+    if (!picked.length) {
+      state.resume = job;
+      paintResume();
+      return;
+    }
+    state.picked = new Set(picked);
     syncPicks();
     await startRun({ dryRun: false });
   }
@@ -1310,6 +1415,9 @@ export function createUi({
       });
       // The account page is suno.com, and only suno-client.mjs may name that URL (U-20).
       $('#quota-open').addEventListener('click', () => { client.openSunoTab(); });
+      $('#retry-failed').addEventListener('click', () => {
+        startRun({ dryRun: false, onlyIds: [...state.retryIds] });
+      });
       // Not awaited: the dialog is modal, so the page behind it is inert either way, and making
       // boot() wait for a click would leave the user reading the explanation over an empty page.
       if (!prefs.consentAt) showConsent();

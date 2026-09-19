@@ -349,7 +349,11 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
     // C6
     phase('planning');
     const { plan, warnings } = planFiles(selected, wsName, { maxFileChars: MAX_FILE_CHARS });
-    for (const w of warnings) note(w, 'warn');
+    // The log is the machine's own record and stays English (it is what gets pasted into an
+    // issue); the SCREEN's wording comes from ui.mjs's locale table off the same `kind`.
+    for (const w of warnings) {
+      note(`some filenames exceeded ${w.maxFileChars} chars — workspace prefix dropped from those`, 'warn');
+    }
     emit({ type: 'plan', plan });
 
     // C19 — a dry run has now produced the whole plan and must write nothing at all.

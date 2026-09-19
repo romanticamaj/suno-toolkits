@@ -76,7 +76,7 @@ function defaultHandler(msg, port) {
 }
 
 function makeChrome({ tabs = [{ id: 7, url: 'https://suno.com/create' }], handler = defaultHandler, state = {} } = {}) {
-  const calls = { query: [], create: [], update: [], connect: [] };
+  const calls = { query: [], create: [], update: [], connect: [], remove: [] };
   const ports = [];
   const chrome = {
     tabs: {
@@ -94,6 +94,12 @@ function makeChrome({ tabs = [{ id: 7, url: 'https://suno.com/create' }], handle
       async update(id, props) {
         calls.update.push([id, props]);
         return { id, ...props };
+      },
+      async remove(id) {
+        calls.remove.push(id);
+        if (state.removeFails) throw new Error('Chrome refused to close the tab');
+        const i = tabs.findIndex((t) => t.id === id);
+        if (i >= 0) tabs.splice(i, 1);
       },
       connect(id, info) {
         calls.connect.push([id, info]);
@@ -148,6 +154,50 @@ test('connect opens a background suno.com tab and pins it against Memory Saver w
 test('connect throws code no-tab when Chrome refuses to open the tab, not a bare TypeError', async () => {
   const h = connected({ state: { noTabs: true, createFails: true } });
   await assert.rejects(() => h.client.connect(), (e) => e.code === 'no-tab' && typeof e.stack === 'string');
+});
+
+test('connect picks the suno.com tab the user is actually on, not the first one Chrome happens to list', async () => {
+  // 5.1 Finding 1: after a suno.com tab is closed mid-run the query can still hand back a torn-down
+  // or long-abandoned one, and the client would bind to it and fail every call from then on. The
+  // tab the user is looking at is the one with a live page in it, so `active` wins outright.
+  const tabs = [
+    { id: 7, url: 'https://suno.com/library', lastAccessed: 100 },
+    { id: 8, url: 'https://suno.com/create', active: true, lastAccessed: 50 },
+  ];
+  const h = connected({ tabs });
+  await h.client.connect();
+  assert.equal(h.client.tabId, 8);
+  assert.equal(h.calls.create.length, 0, 'an existing tab is still never duplicated');
+});
+
+test('with no active suno.com tab the most recently used one is taken, not the first in the list', async () => {
+  const tabs = [
+    { id: 7, url: 'https://suno.com/library', lastAccessed: 100 },
+    { id: 8, url: 'https://suno.com/create', lastAccessed: 900 },
+    { id: 9, url: 'https://suno.com/song/x', lastAccessed: 300 },
+  ];
+  const h = connected({ tabs });
+  await h.client.connect();
+  assert.equal(h.client.tabId, 8);
+});
+
+test('a tab this client opened is closed again when its bridge never answers, so failed connects leave no litter', async () => {
+  // The user did not ask for this tab and cannot see it — it is opened in the background. Leaving
+  // one behind per failed connect means a signed-out session slowly fills the tab strip with
+  // suno.com pages nobody opened.
+  const silent = (msg, port) => { if (msg.op !== 'ping') return defaultHandler(msg, port); };
+  const h = connected({ state: { noTabs: true }, handler: silent });
+  await assert.rejects(() => h.client.connect(), (e) => e.code === 'no-bridge');
+  assert.deepEqual(h.calls.remove, [99], 'the tab the client created is the tab it cleans up');
+});
+
+test('a suno.com tab the USER had open is left alone when its bridge never answers', async () => {
+  // The mirror of the rule above, and the more important half: closing a tab the user opened
+  // would throw away whatever they had on screen because our content script was not injected.
+  const silent = (msg, port) => { if (msg.op !== 'ping') return defaultHandler(msg, port); };
+  const h = connected({ handler: silent });
+  await assert.rejects(() => h.client.connect(), (e) => e.code === 'no-bridge');
+  assert.deepEqual(h.calls.remove, []);
 });
 
 // ─────────────────────────────────────────────── (b) id correlation under load
@@ -343,6 +393,28 @@ test('a second 401 is handed back verbatim — only the caller knows whether tha
 
   assert.deepEqual(await h.client.apiRetry('/api/billing/info/'), { __error: 401, body: 'no-token' });
   assert.equal(n, 2, 'retried once and then stopped — not a loop against a signed-out session');
+});
+
+test('a second 401 drops the port, so the next call goes looking for the suno.com tab again', async () => {
+  // 5.1 Finding 1 again, from the session side. A tab that has been navigated away from Suno (or
+  // signed out inside) keeps answering the port — with 401 forever. Holding that port means every
+  // later call, including the one the user makes after signing in on a NEW tab, asks the dead one.
+  // Dropping it costs one re-query and is the only thing that lets a resume actually reconnect.
+  let n = 0;
+  const handler = (msg, port) => {
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    n++;
+    later(port, { id: msg.id, result: n <= 2 ? { __error: 401, body: 'no-token' } : { ok: true } });
+  };
+  const h = connected({ handler });
+  await h.client.connect();
+  const queriesAfterConnect = h.calls.query.length;
+
+  await h.client.apiRetry('/api/billing/info/');
+  assert.equal(h.calls.query.length, queriesAfterConnect, 'the teardown itself makes no query');
+
+  assert.deepEqual(await h.client.api('/api/billing/info/'), { ok: true });
+  assert.ok(h.calls.query.length > queriesAfterConnect, 'the next call re-finds the tab');
 });
 
 // ───────────────────────────── (i) which bridge is actually answering

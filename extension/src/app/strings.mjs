@@ -137,6 +137,13 @@ export const en = {
     // label, so an unfamiliar word on screen is a true report and not a mistranslation.
     statusUnknown: (raw) => raw,
     wavExt: '.wav',
+    /**
+     * core/naming.mjs's `{ kind: 'prefix-dropped' }`, in words. The surprise it names is that two
+     * takes from different workspaces can now end up looking alike in the folder, so it has to be
+     * said out loud rather than discovered later.
+     */
+    warnPrefixDropped: (n) => `Some filenames were longer than ${n} characters — the workspace `
+      + 'name was left out of those.',
   },
 
   output: {
@@ -235,12 +242,45 @@ export const en = {
     resultFile: (dir) => `Result file written to ${dir}/_download_result.json`,
     failuresTitle: 'Not exported:',
     failure: (file, why) => `${file} — ${why}`,
+    /**
+     * The one control on the closing report: run the takes that did not make it, and nothing else.
+     *
+     * §0 principle 2 — this is NOT a force, a bypass or a second route. It is the same startRun
+     * with `onlyIds` narrowed to the failures, down the same billing path and past the same guard,
+     * and engine C7 skips anything already verified on disk. So pressing it twice costs nothing,
+     * and a tripwire that fired once will fire again rather than be argued out of the way.
+     */
+    retryFailed: 'Retry the ones that failed',
 
     // The allowance is short. No bypass is offered, because none exists (§0 principle 2).
     quotaShort: (n) => (n === 1
       ? 'You are 1 download short of this batch for this period.'
       : `You are ${n} downloads short of this batch for this period.`),
     quotaOpen: 'Open suno.com',
+  },
+
+  /**
+   * Per-take failure reasons, in the user's words.
+   *
+   * The engine records the MACHINE's sentence (`convert_wav HTTP 403`, `size 1.2 MB vs expected
+   * 21.0 MB for 2:04 — truncated?`), which is the right thing to keep: it is what gets pasted
+   * into a bug report. But it is not an answer to "what do I do now", and on a 繁體中文 screen it
+   * is not even in the right language. So ui.mjs's `describeError` matches the engine's wording
+   * and shows the sentence below instead — with the original kept on the element's `title`, so
+   * nothing needed for a report is lost. Anything unmatched falls through verbatim, which is the
+   * safe direction: an honest machine sentence beats a wrong translation of one.
+   */
+  errors: {
+    truncated: 'The download came through incomplete (retried 3 times).',
+    differentTake: 'The file that arrived is a different take.',
+    // 401 and 403 on the WAV conversion both mean the account is not entitled to it. Saying
+    // "sign in" here would be wrong: the session is fine, the plan is not.
+    wavNeedsPaid: 'Exporting WAV needs a paid plan.',
+    stillRendering: 'Still being generated — skipped when the wait ran out.',
+    tripwire: 'The Studio route started counting against your allowance, so the rest of the '
+      + 'downloads were stopped.',
+    filenameRejected: 'The filesystem rejected this filename.',
+    notAttempted: 'Not started.',
   },
 
   doctor: {
@@ -314,7 +354,7 @@ export const zh_TW = {
   },
 
   resume: {
-    line: (name, ok, total) => `上次未完成：${name}，${ok}/${total} 完成`,
+    line: (name, ok, total) => `上次未完成：${name}，已完成 ${ok}/${total}`,
     go: '續傳',
     drop: '放棄',
     regrant: (dir) => `重新授權 ${dir}`,
@@ -336,7 +376,7 @@ export const zh_TW = {
 
   signIn: {
     title: '請先在 suno.com 登入',
-    body: '這個工具是從你自己的 Suno 帳號匯出歌曲，所以需要你已登入的連線狀態。'
+    body: '這個工具是從你自己的 Suno 帳號匯出歌曲，所以需要你在 suno.com 的登入狀態。'
       + '請先到 suno.com 登入，再回到這個分頁。',
     open: '開啟 suno.com',
     recheck: '我登入好了 — 重新檢查',
@@ -357,7 +397,7 @@ export const zh_TW = {
 
   clips: {
     title: '歌曲',
-    pick: '還沒選任何東西 — 請先從左邊挑一個工作區。',
+    pick: '還沒選任何歌曲，請先從左邊挑一個工作區。',
     loading: '正在讀取歌曲…',
     empty: '這個工作區裡沒有歌曲。',
     failed: (why) => `列出歌曲失敗：${why}`,
@@ -375,13 +415,14 @@ export const zh_TW = {
     },
     status: {
       complete: '已完成',
-      streaming: '仍在算圖',
+      streaming: '仍在生成',
       submitted: '排隊中',
       queued: '排隊中',
       error: '失敗',
     },
     statusUnknown: (raw) => raw,
     wavExt: '.wav',
+    warnPrefixDropped: (n) => `有些檔名超過 ${n} 個字 — 那幾個檔名裡沒有放工作區名稱。`,
   },
 
   output: {
@@ -392,7 +433,7 @@ export const zh_TW = {
     change: '換資料夾',
     regrant: '重新授權',
     regrantNeeded: '需要重新授權',
-    failed: (why) => `開不了那個資料夾：${why}`,
+    failed: (why) => `無法開啟那個資料夾：${why}`,
   },
 
   start: '開始匯出',
@@ -400,7 +441,7 @@ export const zh_TW = {
   run: {
     title: '匯出',
     progressLabel: '匯出進度',
-    waitFor: '等待仍在算圖的 take',
+    waitFor: '等待仍在生成的 take',
     waitMinutes: '最多等（分鐘）',
     preview: '預覽',
     stop: '停止',
@@ -414,7 +455,7 @@ export const zh_TW = {
       idle: '待命',
       billing: '正在讀取你的方案',
       listing: '正在列出工作區',
-      waiting: '等待算圖完成',
+      waiting: '等待生成完成',
       planning: '正在決定檔名',
       resuming: '正在檢查哪些已經存過',
       preparing: '正在向 Suno 要 WAV',
@@ -455,9 +496,20 @@ export const zh_TW = {
     resultFile: (dir) => `結果檔已寫到 ${dir}/_download_result.json`,
     failuresTitle: '沒有匯出的：',
     failure: (file, why) => `${file} — ${why}`,
+    retryFailed: '重試失敗項',
 
-    quotaShort: (n) => `這一批還差 ${n} 次下載，本期額度不夠。`,
+    quotaShort: (n) => `這一批還差 ${n} 次下載，本期額度已經用完。`,
     quotaOpen: '開啟 suno.com',
+  },
+
+  errors: {
+    truncated: '下載不完整（已重試 3 次）。',
+    differentTake: '存下來的檔案內容是另一個 take。',
+    wavNeedsPaid: 'WAV 匯出需要付費方案。',
+    stillRendering: '仍在生成，等待逾時已略過。',
+    tripwire: '偵測到 Studio 路線開始計入配額，已停止其餘下載。',
+    filenameRejected: '檔名被檔案系統拒絕。',
+    notAttempted: '未開始。',
   },
 
   doctor: {

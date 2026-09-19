@@ -66,7 +66,7 @@ export class SunoClient {
    */
   async connect() {
     this.#teardown();
-    const tabId = await this.#findOrOpenTab();
+    const { id: tabId, created } = await this.#findOrOpenTab();
     this.#tabId = tabId;
     // Memory Saver discards background tabs under pressure, and a discarded tab loses its content
     // script. A 60-clip download would then fail in the middle with nothing on screen to explain
@@ -84,6 +84,17 @@ export class SunoClient {
       }
       if (port) port.disconnect();
       if (attempt < PING_TRIES - 1) await this.#sleep(PING_INTERVAL_MS);
+    }
+    // A tab WE opened and could not use is litter: it is in the background, the user never asked
+    // for it, and a signed-out session retries this path every time the page re-checks — which is
+    // how a failing connect quietly fills the tab strip with suno.com pages. A tab the user had
+    // open is never touched: closing it would throw away whatever they had on screen because our
+    // content script happened not to be injected.
+    if (created) {
+      try {
+        await this.#chrome.tabs.remove(tabId);
+      } catch { /* already gone, or Chrome refused — either way the error to report is no-bridge */ }
+      this.#tabId = null;
     }
     throw failure(`the suno.com bridge in tab ${tabId} never answered a ping`, 'no-bridge');
   }
@@ -128,7 +139,14 @@ export class SunoClient {
   async apiRetry(path, init) {
     const first = await withBackoff429(() => this.api(path, init), { sleep: this.#sleep });
     if (!first || first.__error !== 401) return first;
-    return withBackoff429(() => this.api(path, init), { sleep: this.#sleep });
+    const second = await withBackoff429(() => this.api(path, init), { sleep: this.#sleep });
+    // Two 401s in a row is not an expired token; it is a port that cannot mint one any more —
+    // a tab navigated away from Suno, or signed out inside. It will keep answering 401 forever,
+    // so holding it means the call the user makes AFTER signing in on a new tab still goes to the
+    // dead one and a resume can never reconnect. Dropping it costs one re-query on the next call
+    // and is what makes `#findOrOpenTab` pick the tab the session actually lives in.
+    if (second && second.__error === 401) this.#teardown();
+    return second;
   }
 
   /**
@@ -161,6 +179,7 @@ export class SunoClient {
 
   // ───────────────────────────────────────────────────────────────── internals
 
+  /** @returns {Promise<{id:number, created:boolean}>} `created` is ours to clean up; theirs is not. */
   async #findOrOpenTab() {
     // tabs.query({url}) is allowed by our suno.com host permission alone (verified in the E-1
     // e2e run), so this needs no `tabs` permission and no ping scan across the user's tabs.
@@ -170,8 +189,19 @@ export class SunoClient {
     } catch {
       tabs = [];
     }
-    const open = tabs.find((t) => t && t.id !== undefined && t.id !== null);
-    if (open) return open.id;
+    // WHICH suno.com tab matters. `query` returns them in window order, so the first one can
+    // easily be a stale background tab the user abandoned — and after a mid-run disconnect that
+    // is exactly the tab that has just died. The one the user is looking at is the one with a
+    // live page and a fresh Clerk session in it, so `active` wins outright and `lastAccessed`
+    // (Chrome 121+) decides between the rest. Neither field is required: a Tab without them
+    // simply never beats one that has them, which keeps the old "take the first" behaviour.
+    const usable = tabs.filter((t) => t && t.id !== undefined && t.id !== null);
+    if (usable.length) {
+      const active = usable.find((t) => t.active === true);
+      const best = active || usable.reduce((a, b) =>
+        ((Number(b.lastAccessed) || 0) > (Number(a.lastAccessed) || 0) ? b : a));
+      return { id: best.id, created: false };
+    }
 
     let tab;
     try {
@@ -181,7 +211,7 @@ export class SunoClient {
     }
     if (!tab || tab.id === undefined || tab.id === null) throw failure(`could not open ${SUNO_TAB_URL}`, 'no-tab');
     this.#log('tab created');
-    return tab.id;
+    return { id: tab.id, created: true };
   }
 
   #openPort(tabId) {

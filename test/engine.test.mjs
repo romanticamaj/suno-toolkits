@@ -872,10 +872,20 @@ test('a bridge that dies mid-batch keeps the takes already saved and abandons th
 test('Stop ends a run whose takes are still rendering within one poll gap, not at the URL deadline', async () => {
   // waitWavUrl used to ignore the signal entirely, so pressing Stop while every take was still
   // `processing` left the pool polling for the whole 4-minute URL budget — 80 sleeps per clip.
+  //
+  // The abort is fired from INSIDE the poll, not from the phase change. Aborting on `downloading`
+  // lands before any worker has entered waitWavUrl at all, so the engine's own per-attempt
+  // `aborted()` guard ends the run and the poll loop's signal handling is never exercised — the
+  // test passed with that handling deleted. Here every take answers `processing` forever and the
+  // FIRST second call for any clip (call 1 is kickOff, call 2 is the first poll inside
+  // waitWavUrl) presses Stop, so the run can only end quickly if waitWavUrl itself obeys it.
   const controller = new AbortController();
   const client = fakeClient({
     completeFromListCall: 1,
-    studio: (id, n) => (n >= 2 ? { ok: true, status: 'processing' } : null),
+    studio: (id, n) => {
+      if (n >= 2 && !controller.signal.aborted) controller.abort();
+      return { ok: true, status: 'processing' };
+    },
   });
   const out = mkOut();
   const clock = mkClock();
@@ -883,8 +893,6 @@ test('Stop ends a run whose takes are still rendering within one poll gap, not a
   const job = await run(mkJob(), {
     client, out, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.0',
     signal: controller.signal,
-  }, {
-    onChange: (j) => { if (j.phase === 'downloading' && !controller.signal.aborted) controller.abort(); },
   });
 
   assert.equal(job.phase, 'stopped');

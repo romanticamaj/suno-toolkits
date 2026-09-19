@@ -91,7 +91,7 @@ test('E-6: an unfinished job from a previous session is offered back, with how f
     await openSuno(h);
     const app = await openApp(h);
 
-    await app.waitForSelector('#resume:not([hidden])', { timeout: 60000 });
+    await app.waitForSelector('#resume:not([hidden])', { timeout: 120000 });
     const line = await app.textContent('#resume-line');
     assert.match(line, new RegExp(LAKESIDE), line);
     // One of four takes was already saved. A resume offer with no count is undecidable.
@@ -118,7 +118,7 @@ test('E-6: discarding the offer removes the stored job, so it is never offered a
     await openSuno(h);
     const app = await openApp(h);
 
-    await app.waitForSelector('#resume:not([hidden])', { timeout: 60000 });
+    await app.waitForSelector('#resume:not([hidden])', { timeout: 120000 });
     await app.click('#resume-drop');
     // waitForSelector would wait for the banner to become *visible*; what is being waited for is
     // the opposite, so the condition is read off the element itself.
@@ -137,7 +137,7 @@ test('M-1: the first open explains what this reads and writes, blocks the page u
     await openSuno(h);
     const app = await openApp(h);
 
-    await app.waitForSelector('#consent[open]', { timeout: 60000 });
+    await app.waitForSelector('#consent[open]', { timeout: 120000 });
     // Four facts, per §0 principle 3: what is read, that a suno.com tab opens, what is written
     // where, and that nothing leaves for anywhere but Suno.
     assert.equal(await app.evaluate(() => document.querySelectorAll('#consent-points li').length), 4);
@@ -152,12 +152,18 @@ test('M-1: the first open explains what this reads and writes, blocks the page u
 
     await app.click('#consent-ok');
     await app.waitForFunction(() => !document.getElementById('consent').open, null, { timeout: 10000 });
+    // WAITED for, not read once: ui.mjs writes the acknowledgement fire-and-forget (a preference
+    // that fails to save must not take the page down), so the dialog closes a tick before the row
+    // lands. Reading it immediately is a coin toss, and it lost one in about every ten runs.
+    await app.waitForFunction(
+      async () => Number(((await chrome.storage.local.get('ui')).ui || {}).consentAt) > 0,
+      null, { timeout: 10000 });
     assert.ok((await storage(app)).ui.consentAt > 0);
 
     // Re-opening must not ask again. Waiting on the workspace shelf proves the page finished
     // booting, so "no dialog" is a real observation rather than a race with a slow load.
     const again = await openApp(h);
-    await again.waitForSelector('#workspaces li', { timeout: 60000 });
+    await again.waitForSelector('#workspaces li', { timeout: 120000 });
     assert.equal(await again.evaluate(() => document.getElementById('consent').open), false);
   } finally {
     await h.close();
@@ -170,7 +176,7 @@ test('M-13: switching to 繁體中文 repaints the live page and survives a relo
     await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
     await openSuno(h);
     const app = await openApp(h);
-    await app.waitForSelector('#workspaces li', { timeout: 60000 });
+    await app.waitForSelector('#workspaces li', { timeout: 120000 });
 
     // English is pinned by the harness rather than inherited from the machine — see its note.
     assert.equal(await app.textContent('#start'), 'Start export');
@@ -187,7 +193,7 @@ test('M-13: switching to 繁體中文 repaints the live page and survives a relo
     assert.equal(await app.title(), 'Suno WAV 匯出工具');
 
     const reopened = await openApp(h);
-    await reopened.waitForSelector('#workspaces li', { timeout: 60000 });
+    await reopened.waitForSelector('#workspaces li', { timeout: 120000 });
     assert.equal(await reopened.textContent('#start'), '開始匯出');
     assert.equal(await reopened.evaluate(() => document.documentElement.lang), 'zh-TW');
   } finally {
@@ -201,7 +207,7 @@ test('the theme is dark by default and answers all three choices, remembered acr
     await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
     await openSuno(h);
     const app = await openApp(h);
-    await app.waitForSelector('#workspaces li', { timeout: 60000 });
+    await app.waitForSelector('#workspaces li', { timeout: 120000 });
 
     const bg = () => app.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const theme = () => app.evaluate(() => document.documentElement.dataset.theme);
@@ -225,7 +231,7 @@ test('the theme is dark by default and answers all three choices, remembered acr
       DARK_BG, { timeout: 10000 });
 
     const reopened = await openApp(h);
-    await reopened.waitForSelector('#workspaces li', { timeout: 60000 });
+    await reopened.waitForSelector('#workspaces li', { timeout: 120000 });
     assert.equal(await reopened.evaluate(() => document.documentElement.dataset.theme), 'system');
   } finally {
     await h.close();

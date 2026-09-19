@@ -599,6 +599,11 @@ input:focus { border-color: var(--accent); }
 
 #outcome-fails li { overflow-wrap: anywhere; }
 
+/* Deliberately a plain button and not an accent one: it is the sensible next step, not the
+   headline. A call-to-action here would compete with the summary sentence above it, which is the
+   thing the user has to read before deciding whether retrying is even the right move. */
+#retry-failed { margin-top: 12px; }
+
 /* Out of allowance. One fact and one way out — §0 principle 2 leaves nothing else to offer. */
 #quota {
   display: flex;

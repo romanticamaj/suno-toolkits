@@ -171,3 +171,65 @@ test('E-7 / I-17: one 401 is an expired token, not a signed-out session — the 
     await h.close();
   }
 });
+
+// ───────────────────────────────────────────── (d) Resume pressed before the tab is back
+
+test('E-7 / 5.1: a resume pressed with no live suno.com tab fails visibly and keeps the offer, then works once the tab is back', async () => {
+  // Two bugs met here, and together they cost the user the whole export.
+  //
+  //   - The banner was taken down at the START of resumeRun, so a resume that could not list the
+  //     workspace removed the only route back to the unfinished job. The user was left with a page
+  //     that said nothing, and no way to reach the job again short of reloading.
+  //   - The client held the port to the tab that had just died — and, after signing back in on a
+  //     NEW tab, still asked the old one, which answered 401 forever. So the second press failed
+  //     the same way as the first, and the export was unrecoverable without restarting the browser.
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    const mock = await installMockSuno(h.context, {
+      fixturesDir, wavSeconds: 'clip', studioBehaviour: 'ready-after:50',
+    });
+    let suno = await openSuno(h);
+    const app = await openApp(h);
+
+    await app.waitForSelector('#workspaces li', { timeout: 60000 });
+    await app.locator('#workspaces li', { hasText: LAKESIDE }).click();
+    await app.waitForSelector('#clip-rows tr', { timeout: 60000 });
+    await app.click('#start');
+    await app.waitForFunction(
+      () => document.querySelector('#prog-phase .text')?.textContent === 'Downloading',
+      null, { timeout: 60000 });
+
+    // Signed out first so a tab the client re-opens by itself cannot quietly sign back in: what
+    // is being tested is the press that happens BEFORE the user has fixed anything.
+    mock.setLoggedIn(false);
+    await suno.close();
+    await app.waitForSelector('#resume:not([hidden])', { timeout: 30000 });
+
+    // The impatient press. It must fail, it must say so, and the offer must survive it.
+    await app.click('#resume-go');
+    await app.waitForFunction(
+      () => !document.getElementById('clips-note').hidden
+        && /Could not list the clips/.test(document.getElementById('clips-note').textContent),
+      null, { timeout: 60000 });
+    assert.equal(await app.evaluate(() => document.getElementById('resume').hidden), false,
+      'the banner is spent when a run starts, not when the button is pressed');
+    assert.equal(await app.evaluate(() => document.getElementById('progress').hidden), false);
+
+    // Now the user actually fixes it: signs in, opens suno.com again.
+    mock.setLoggedIn(true);
+    mock.setStudioBehaviour('ready-after:1');
+    suno = await openSuno(h);
+
+    await app.click('#resume-go');
+    // NOT `#outcome:not([hidden])`: the stopped run's summary is still on screen, so that selector
+    // matches the previous report immediately and asserts nothing about this one.
+    await app.waitForFunction(
+      () => document.getElementById('outcome').hidden === false
+        && /Done/.test(document.getElementById('outcome-line').textContent),
+      null, { timeout: 120000 });
+    assert.match(await app.textContent('#outcome-line'), /Done — 3 of 3 exported/);
+    assert.equal((await opfsNames(app)).filter((n) => n.endsWith('.wav')).length, 3);
+  } finally {
+    await h.close();
+  }
+});

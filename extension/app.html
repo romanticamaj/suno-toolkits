@@ -159,6 +159,10 @@
             <p id="outcome-file" hidden></p>
             <p id="outcome-fails-title" hidden></p>
             <ul id="outcome-fails" hidden></ul>
+            <!-- The only control on the report. It is not a bypass: it re-runs the same export
+                 with the selection narrowed to what did not land (§0 principle 2), and engine C7
+                 skips whatever is already verified on disk, so pressing it costs nothing twice. -->
+            <button id="retry-failed" type="button" hidden></button>
             <div id="quota" hidden>
               <p id="quota-msg"></p>
               <button id="quota-open" type="button"></button>

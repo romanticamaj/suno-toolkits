@@ -20,7 +20,11 @@ export function sanitize(s) { return s.replace(/[\/\\:*?"<>|]/g, '_').replace(/[
  * folder and passes `240 - OUT_DIR.length - 5` to reproduce its old Windows MAX_PATH rule; the
  * extension cannot see the download folder at all, so it uses the 180-char default.
  *
- * Returns `{ plan, warnings }` rather than printing: the caller decides where warnings go.
+ * Returns `{ plan, warnings }` rather than printing: the caller decides where warnings go — and
+ * each warning is a STRUCTURED token (`{ kind, ... }`), not a sentence. Core is the pure layer and
+ * has no locale; a sentence built here would be English on the extension's 繁體中文 screen, and
+ * the Node runner only ever counts these anyway. test/strings.test.mjs pins every kind to a
+ * locale entry, so a kind added here without wording fails the suite rather than rendering blank.
  */
 export function planFiles(clips, ws, { maxFileChars = 180 } = {}) {
   const byTitle = {};
@@ -46,7 +50,7 @@ export function planFiles(clips, ws, { maxFileChars = 180 } = {}) {
     });
   }
   if (dropped) {
-    warnings.push(`some filenames exceeded ${maxFileChars} chars — workspace prefix dropped from those`);
+    warnings.push({ kind: 'prefix-dropped', maxFileChars });
   }
   return { plan, warnings };
 }
