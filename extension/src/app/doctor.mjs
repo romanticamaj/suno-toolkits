@@ -18,6 +18,7 @@
  * testable and so nothing in this file reaches for a global that only exists inside the extension.
  */
 import { billingShape, decideWavRoute } from '../core/billing.mjs';
+import { opfsDir, restoreFsaDir } from './output-dir.mjs';
 
 /**
  * Every user-facing string in one place. Task 4.3 moves these into _locales and replaces the
@@ -28,8 +29,10 @@ export const STRINGS = {
   noBridge: 'the suno.com tab did not answer (content script not injected? reload that tab)',
   skipped: 'skipped: no bridge',
   notLoggedIn: 'Sign in to suno.com first',
-  outDirPending: 'not implemented until output-dir lands',
   outDirOpfs: 'OPFS (test mode)',
+  outDirNone: 'no folder chosen yet',
+  outDirRegrant: 'permission needs re-grant (click "Re-authorize")',
+  outDirGranted: 'granted',
   wavHostPending: 'filled in during a download',
   noS3Origin: 'no S3 origin in host_permissions',
   s3Denied: 'host permission not granted',
@@ -50,13 +53,14 @@ const message = (e) => (e && e.message) || String(e);
  * @param {object} deps
  * @param {object} deps.chrome              the extension API object (injected for testability)
  * @param {import('./suno-client.mjs').SunoClient} deps.client
- * @param {string} deps.outMode             app.html's `?out=` — only 'opfs' is implemented (§3.3)
+ * @param {string} deps.outMode             app.html's `?out=`: 'opfs' or the FSA folder (§3.3)
  * @param {(r: {id: string, ok: boolean|null, detail: string}) => void} [deps.onProbe]
- * @param {Navigator} [deps.nav]
+ * @param {{opfsDir: Function, restoreFsaDir: Function}} [deps.outputDir] injected like everything
+ *   else here, so D5 can be exercised without a real directory handle
  * @returns {Promise<{results: Array<{id: string, ok: boolean|null, detail: string}>, allOk: boolean}>}
  *   `allOk` ignores probes that answered `null` — an unanswered question is not a failure.
  */
-export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, nav = globalThis.navigator }) {
+export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, outputDir = { opfsDir, restoreFsaDir } }) {
   const results = [];
   const emit = (id, ok, detail) => {
     const r = { id, ok, detail };
@@ -126,18 +130,24 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, n
     }
   }
 
-  // D5 — somewhere to put the files. Only the OPFS branch is real today; the File System Access
-  // handle and its persisted permission are Task 3.2, and claiming a pass for something unbuilt
-  // would make the first live run fail at the last possible moment.
-  if (outMode === 'opfs') {
-    try {
-      await nav.storage.getDirectory();
+  // D5 — somewhere to put the files, checked before a job rather than after the first clip has
+  // already been fetched. The FSA branch has three distinct answers and they are not
+  // interchangeable: "no folder yet" needs a picker, "needs re-grant" needs one click and must not
+  // send the user back through the picker, and a grant that holds needs neither. §3.3 does not
+  // assume the grant survives a restart on a chrome-extension:// origin, so this probe asks every
+  // time instead of trusting what was stored.
+  try {
+    if (outMode === 'opfs') {
+      await outputDir.opfsDir();
       emit('output-dir', true, STRINGS.outDirOpfs);
-    } catch (e) {
-      emit('output-dir', false, message(e));
+    } else {
+      const dir = await outputDir.restoreFsaDir();
+      if (!dir) emit('output-dir', false, STRINGS.outDirNone);
+      else if (dir.needsGesture) emit('output-dir', false, `${dir.name}: ${STRINGS.outDirRegrant}`);
+      else emit('output-dir', true, `${dir.name} (${STRINGS.outDirGranted})`);
     }
-  } else {
-    emit('output-dir', false, STRINGS.outDirPending);
+  } catch (e) {
+    emit('output-dir', false, message(e));
   }
 
   // D6 — the WAV host permission, read back from the manifest rather than hard-coded, both so this
