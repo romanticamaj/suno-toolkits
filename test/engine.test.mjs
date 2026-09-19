@@ -33,10 +33,13 @@ import { newJob, toResultFile } from '../extension/src/core/job.mjs';
 import { MemOutputDir } from './helpers/mem-output-dir.mjs';
 import {
   fakeClient, fakeFetchWav, fixtureClips, billingWith, wavBytes, WORKSPACE, CLIP_IDS,
+  PROJECT_PAGE1,
 } from './helpers/fake-suno.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_PATH = path.join(HERE, '..', 'extension', 'src', 'app', 'engine.mjs');
+const DOWNLOAD_MJS = path.join(HERE, '..', 'skills', 'suno-download', 'scripts', 'download.mjs');
+const SAMPLE_PATH = path.join(HERE, 'fixtures', 'result', 'node_download_result.sample.json');
 
 const [A, B, C, D] = CLIP_IDS;            // Night Air a/b, Emberlight (streaming), untitled
 
@@ -627,4 +630,178 @@ test('toResultFile of the finished job is exactly what landed in the folder (C17
 
   assert.deepEqual(resultOf(out), toResultFile(job));
   assert.equal(resultOf(out).client, 'extension@1.0.0');
+});
+
+// ───────────────────────────────────────────────────────────── I-14. result + sidecar parity
+
+/**
+ * I-14. The result file and the sidecars, pinned against download.mjs — in both directions.
+ *
+ * Why a checked-in sample rather than asserting a literal in here: `_download_result.json` is the
+ * one artefact a human actually opens after a run, and two runners writing "the same" file that
+ * differ by a key, a key ORDER or a type is a diff that reads as "everything changed". The sample
+ * is the Node shape written down once (test/fixtures/result/README.md says how it was built);
+ * this test says the extension's file has exactly those keys, in that order, with `client`
+ * appended, and that every clip row matches the sample row of the SAME outcome key-for-key.
+ *
+ * The reverse pin at the bottom is the half that catches the other side: it reads writeResult()'s
+ * own source and compares its key order to toResultFile()'s. Change the Node shape and this test
+ * goes red, which is the only thing that stops the two files drifting apart unnoticed.
+ */
+
+const SAMPLE = JSON.parse(fs.readFileSync(SAMPLE_PATH, 'utf8'));
+
+/** null is its own kind here — `typeof null === 'object'` would let a null title match {}. */
+const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+
+/**
+ * Which results.push() in download.mjs produced this row. The five outcomes are distinguished the
+ * way a human reading the file would: the tripwire flag first (it is also `ok: false`), then
+ * `skipped`, then the error's own prefix.
+ */
+function outcomeOf(c) {
+  if (c.skippedByTripwire) return 'tripwire';
+  if (c.skipped) return 'skipped';
+  if (c.ok) return 'ok';
+  if (String(c.error).startsWith('status=')) return 'status';
+  if (String(c.error).startsWith('convert_wav HTTP ')) return 'convert';
+  return 'failed';
+}
+
+const sampleRow = (outcome) => {
+  const row = SAMPLE.clips.find((c) => outcomeOf(c) === outcome);
+  assert.ok(row, `the sample must carry a ${outcome} row`);
+  return row;
+};
+
+/** A fifth clip, so one run can show all of ok / skipped / status= / convert_wav / truncated. */
+const EXTRA_ID = '55555555-5555-4555-8555-555555555555';
+function fiveClips() {
+  const base = fixtureClips();
+  return [...base, {
+    ...base[0],
+    id: EXTRA_ID,
+    title: 'Signal Drift',
+    created_at: '2026-09-01T12:30:00.000Z',
+    metadata: { ...base[0].metadata, duration: 1.9 },
+  }];
+}
+
+test("I-14: the result file carries writeResult()'s keys in writeResult()'s order, plus client", async () => {
+  // Run 1 — four of the five outcomes at once. C never finishes rendering (`status=streaming`),
+  // D's conversion is refused (403), the extra clip is truncated on all three attempts, B is
+  // already on disk and verified (skipped), A simply lands.
+  const client = fakeClient({
+    clips: fiveClips(),
+    completeFromListCall: 0,
+    studio: (id) => (id === D ? { __error: 403, body: 'upgrade required' } : null),
+  });
+  const out = mkOut();
+  const clock = mkClock();
+  out.files.set(wav(B), wavBytes(client, B));
+  const fetchWav = fakeFetchWav(client, (id) => (id === EXTRA_ID ? 'truncated' : 'ok'));
+
+  const job = await run(mkJob({ waitTimeoutMin: 0.01 }), {
+    client, out, fetchWav, sleep: clock.sleep, now: clock.now, version: '1.0.0',
+  }, {});
+  const res = resultOf(out);
+
+  // Every outcome the sample describes is actually present, or the parity below proves nothing.
+  const byOutcome = new Map(res.clips.map((c) => [outcomeOf(c), c]));
+  assert.deepEqual([...byOutcome.keys()].sort(), ['convert', 'failed', 'ok', 'skipped', 'status']);
+  assert.equal(byOutcome.get('ok').id, A);
+  assert.equal(byOutcome.get('skipped').id, B);
+  assert.equal(byOutcome.get('status').error, 'status=streaming');
+  assert.equal(byOutcome.get('convert').error, 'convert_wav HTTP 403');
+  assert.match(byOutcome.get('failed').error, /truncated/);
+
+  // Run 2 — the tripwire's row, which cannot coexist with run 1: tripping is what CREATES it.
+  const barrier = mkBarrier();
+  const client2 = fakeClient({
+    completeFromListCall: 1,
+    billing: (read) => billingWith({ used: read === 1 ? 3 : 4 }),
+  });
+  const out2 = mkOut();
+  const clock2 = mkClock(barrier);
+  const fetchWav2 = fakeFetchWav(client2, (id, n) => (id === A || n > 1 ? 'ok' : { status: 500 }));
+  await run(mkJob(), {
+    client: client2, out: out2, fetchWav: fetchWav2, sleep: clock2.sleep, now: clock2.now, version: '1.0.0',
+  }, { onChange: (j) => { if (j.tripped) barrier.open(); } });
+  const res2 = resultOf(out2);
+  const tripRow = res2.clips.find((c) => outcomeOf(c) === 'tripwire');
+  assert.ok(tripRow, 'the tripwire run must produce a not-attempted row');
+
+  // ── (b) top level: the sample's keys in the sample's order, with `client` appended last.
+  const sampleKeys = Object.keys(SAMPLE);
+  assert.deepEqual(Object.keys(res), [...sampleKeys, 'client']);
+  assert.deepEqual(Object.keys(res2), [...sampleKeys, 'client']);
+  assert.equal(res.client, 'extension@1.0.0');
+  assert.deepEqual(Object.keys(res.downloadUsage), ['before', 'after']);
+  assert.deepEqual(Object.keys(res.downloadUsage.before), Object.keys(SAMPLE.downloadUsage.before));
+
+  // Types, key by key. `stoppedByQuotaTripwire` is a string only when a run actually tripped, so
+  // it is taken from run 2 — the sample's row is a tripped one.
+  const typed = { ...res, stoppedByQuotaTripwire: res2.stoppedByQuotaTripwire };
+  for (const k of sampleKeys) {
+    if (k === 'clips') continue;
+    assert.equal(typeOf(typed[k]), typeOf(SAMPLE[k]), `top-level ${k} type`);
+  }
+  assert.equal(typeOf(res.stoppedByQuotaTripwire), 'null', 'a run that did not trip writes null');
+
+  // ── (b) clip rows: same key set and same types as the sample row of the same outcome.
+  for (const c of [...res.clips, tripRow]) {
+    const outcome = outcomeOf(c);
+    const expect = sampleRow(outcome);
+    assert.deepEqual(Object.keys(c), Object.keys(expect), `${outcome} row keys (${c.file})`);
+    for (const k of Object.keys(expect)) {
+      assert.equal(typeOf(c[k]), typeOf(expect[k]), `${outcome}.${k} type (${c.file})`);
+    }
+  }
+  // A clip with no title is '(untitled)' in the RESULT file — naming.mjs substitutes it before
+  // brief() ever sees the row, on both runners — while its sidecar keeps the API's null (below).
+  assert.equal(res.clips.find((c) => c.id === D).title, '(untitled)');
+
+  // ── (c) C16: each sidecar is the listing's clip object verbatim, nothing added or dropped.
+  const fixtureKeys = Object.keys(PROJECT_PAGE1.project_clips[0].clip);
+  const written = res.clips.filter((c) => c.ok);
+  assert.equal(written.length, 2, 'one downloaded and one skipped clip wrote a sidecar');
+  for (const c of written) {
+    const name = `${c.file.replace(/\.wav$/, '')}.json`;
+    const sidecar = JSON.parse(new TextDecoder().decode(out.files.get(name)));
+    assert.deepEqual(sidecar, client.servedClip(c.id), `${name} is the clip object verbatim`);
+    assert.deepEqual(Object.keys(sidecar), fixtureKeys, `${name} keys are the API's, unchanged`);
+  }
+  for (const c of res.clips.filter((x) => !x.ok)) {
+    const name = `${c.file.replace(/\.wav$/, '')}.json`;
+    assert.equal(out.files.has(name), false, `${name} must not exist for a clip that never landed`);
+  }
+  // The job projection and the file on disk are still the same object (C17, with five clips).
+  assert.deepEqual(res, toResultFile(job));
+});
+
+test('I-14: writeResult() in download.mjs still builds the same key order — the pin works both ways', () => {
+  const src = fs.readFileSync(DOWNLOAD_MJS, 'utf8');
+  const start = src.indexOf('const out = {', src.indexOf('function writeResult('));
+  assert.ok(start > 0, 'writeResult() must still build its file from a `const out = {` literal');
+
+  // Brace-match rather than regex to the first `};`: the literal contains a nested object.
+  let depth = 0;
+  let end = -1;
+  for (let i = src.indexOf('{', start); i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) { end = i; break; }
+  }
+  assert.ok(end > start);
+
+  // Flatten nested literals to a placeholder, then read the top-level keys in source order.
+  const flat = src.slice(src.indexOf('{', start) + 1, end).replace(/\{[^{}]*\}/g, '0');
+  const keys = flat
+    .split(',')
+    .map((seg) => /^\s*([A-Za-z_$][\w$]*)\s*(?::|$)/.exec(seg))
+    .filter(Boolean)
+    .map((m) => m[1]);
+
+  assert.deepEqual(keys, Object.keys(SAMPLE), 'the sample no longer matches writeResult()');
+  assert.deepEqual([...keys, 'client'], Object.keys(toResultFile(newJob({ version: '1.0.0' }))),
+    'toResultFile() and writeResult() have drifted apart');
 });

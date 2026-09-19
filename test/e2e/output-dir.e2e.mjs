@@ -29,7 +29,8 @@ import { makeWav } from '../helpers/make-wav.mjs';
 
 const contractSrc = fs
   .readFileSync(fileURLToPath(new URL('../helpers/output-dir-contract.mjs', import.meta.url)), 'utf8')
-  .replaceAll('export ', '');
+  // Anchored per line: a bare replaceAll would also maim the word inside a comment or a string.
+  .replace(/^export /gm, '');
 
 const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', import.meta.url)));
 

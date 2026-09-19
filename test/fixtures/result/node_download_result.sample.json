@@ -1,0 +1,87 @@
+{
+  "workspace": "Lakeside Nocturne",
+  "projectId": "00000000-0000-4000-8000-000000000000",
+  "outDir": "<dir>",
+  "wavRoute": "studio",
+  "downloadUsage": {
+    "before": {
+      "current_period_downloads_used": 3,
+      "current_period_downloads_limit": 60,
+      "additional_download_remaining": 7,
+      "current_period_download_top_ups_purchased": 0,
+      "current_period_download_top_up_purchase_limit": 60
+    },
+    "after": {
+      "current_period_downloads_used": 4,
+      "current_period_downloads_limit": 60,
+      "additional_download_remaining": 7,
+      "current_period_download_top_ups_purchased": 0,
+      "current_period_download_top_up_purchase_limit": 60
+    }
+  },
+  "stoppedByQuotaTripwire": "the Studio route is being COUNTED — 1 download(s) charged after 1 file(s); stopping so the rest of the allowance survives",
+  "selected": 6,
+  "ok": 2,
+  "skipped": 1,
+  "failed": 4,
+  "at": "2026-09-19T00:00:00.000Z",
+  "clips": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "title": "Night Air",
+      "variant": "a",
+      "file": "Lakeside Nocturne - Night Air_a.wav",
+      "duration": 131.44,
+      "ok": true,
+      "size": 23213612,
+      "attempts": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "title": "Night Air",
+      "variant": "b",
+      "file": "Lakeside Nocturne - Night Air_b.wav",
+      "duration": 128.12,
+      "ok": true,
+      "skipped": true,
+      "size": 22627452
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "Emberlight",
+      "variant": "a",
+      "file": "Lakeside Nocturne - Emberlight_a.wav",
+      "duration": 119.8,
+      "ok": false,
+      "error": "status=streaming"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "title": "(untitled)",
+      "variant": "a",
+      "file": "Lakeside Nocturne - (untitled)_a.wav",
+      "duration": 96.04,
+      "ok": false,
+      "error": "convert_wav HTTP 403"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "title": "Signal Drift",
+      "variant": "a",
+      "file": "Lakeside Nocturne - Signal Drift_a.wav",
+      "duration": 142.6,
+      "ok": false,
+      "error": "truncated"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "title": "Paper Harbour",
+      "variant": "a",
+      "file": "Lakeside Nocturne - Paper Harbour_a.wav",
+      "duration": 110.2,
+      "ok": false,
+      "skippedByTripwire": true,
+      "error": "not attempted — quota tripwire"
+    }
+  ]
+}
