@@ -1,0 +1,280 @@
+/**
+ * E-5. The export itself, driven from the screen the user actually touches.
+ *
+ * Everything below is pinned because it is a promise the UI makes about bytes and money, and
+ * every one of them fails *quietly* if it regresses:
+ *
+ *   - Preview must plan the whole batch and write NOTHING. A "preview" that left files behind
+ *     would be indistinguishable from a real run until the user found them.
+ *   - A finished run must leave the wav, its metadata sidecar and `_download_result.json` in the
+ *     chosen folder, and the screen must report the same counts the file does. A screen that says
+ *     3/3 over a folder holding two files is worse than no screen.
+ *   - A take that is still rendering must be *waited for* (engine C5) — the mock finishes it
+ *     mid-run, which is the only way to exercise that loop in a second rather than in 20 minutes.
+ *   - Stop must leave a result file. A run the user cancelled still has to answer "what did I get".
+ *   - While a run is in flight, every control that could change what it is doing is locked (C20's
+ *     belt to the storage lock's braces), and the job is in storage so 4.3 can offer a resume.
+ *
+ * `&fast=1` is main.mjs's E2E clock compression — see the note there. It only shortens waits; it
+ * changes no decision, no route and no count.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchWithExtension } from './_harness.mjs';
+import { installMockSuno } from './mock-suno.mjs';
+
+const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', import.meta.url)));
+
+const LAKESIDE = 'Lakeside Nocturne';
+const RESULT_FILE = '_download_result.json';
+
+/** The mocked suno.com must be open BEFORE the app connects — see the note in select.e2e.mjs. */
+async function openSuno(h) {
+  const suno = await h.context.newPage();
+  await suno.goto('https://suno.com/create');
+  await suno.waitForLoadState('load');
+  return suno;
+}
+
+/** Open the app with the clock compressed, pick the Lakeside workspace, wait for its clips. */
+async function openAppOnLakeside(h) {
+  const app = await h.context.newPage();
+  await app.goto(`${h.appUrl}&fast=1`);
+  await app.waitForSelector('#workspaces li', { timeout: 60000 });
+  await app.locator('#workspaces li', { hasText: LAKESIDE }).click();
+  await app.waitForSelector('#clip-rows tr', { timeout: 60000 });
+  return app;
+}
+
+const opfsNames = (app) => app.evaluate(async () => {
+  const dir = await navigator.storage.getDirectory();
+  const names = [];
+  for await (const name of dir.keys()) names.push(name);
+  return names.sort();
+});
+
+const opfsJson = (app, name) => app.evaluate(async (n) => {
+  const dir = await navigator.storage.getDirectory();
+  const file = await (await dir.getFileHandle(n)).getFile();
+  return JSON.parse(await file.text());
+}, name);
+
+const resultTexts = (app) => app.evaluate(
+  () => [...document.querySelectorAll('#clip-rows .result-text')].map((el) => el.textContent.trim()));
+
+/** The app page can read its own extension storage, which is where the resumable job lives. */
+const storage = (app) => app.evaluate(() => chrome.storage.local.get(['job', 'activeJob']));
+
+const waitForOutcome = (app, ms = 120000) =>
+  app.waitForSelector('#outcome:not([hidden])', { timeout: ms });
+
+test('E-5: preview plans the whole batch and writes nothing at all', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    // All four, including the take that is still rendering: a preview is a plan, and the plan is
+    // what the user is checking the filenames in.
+    await app.click('#sel-all');
+    await app.click('#preview');
+    await waitForOutcome(app);
+
+    assert.match(await app.textContent('#outcome-line'), /4 files would be written/i);
+    assert.match(await app.textContent('#outcome-line'), /OPFS/);
+
+    // The whole point: a preview costs nothing and leaves nothing.
+    assert.deepEqual(await opfsNames(app), []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('E-5: a real export lands wav + sidecar + result file, and the screen reports what the file says', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    // The default selection is exactly the finished takes, so nothing here waits on a render.
+    await app.click('#start');
+    await waitForOutcome(app);
+
+    assert.equal(await app.textContent('#prog-count'), '3/3 exported');
+    assert.equal(await app.evaluate(() => document.getElementById('prog-fill').style.width), '100%');
+    // The still-rendering take was never selected, so it has no verdict at all — an empty cell,
+    // not "Waiting", which would claim the run is going to get to it.
+    assert.deepEqual(await resultTexts(app), ['Saved', 'Saved', '', 'Saved']);
+
+    // Bytes and allowance are the two numbers that say what this cost; "—" for either means the
+    // user is being told nothing while being charged something.
+    assert.match(await app.textContent('#stat-bytes .v'), /MB/);
+    assert.equal(await app.textContent('#stat-route .v'), 'Studio');
+    assert.equal(await app.textContent('#stat-allow .v'), '3/60 → 3/60');
+
+    const names = await opfsNames(app);
+    assert.equal(names.filter((n) => n.endsWith('.wav')).length, 3);
+    assert.equal(names.filter((n) => n.endsWith('.json') && n !== RESULT_FILE).length, 3);
+    assert.ok(names.includes(RESULT_FILE), `no result file among ${JSON.stringify(names)}`);
+    assert.ok(names.includes(`${LAKESIDE} - Night Air_a.wav`), JSON.stringify(names));
+
+    const result = await opfsJson(app, RESULT_FILE);
+    assert.equal(result.ok, 3);
+    // The run's own universe is the takes that were ticked — the still-rendering one was not,
+    // so it is absent from the result file rather than recorded there as a failure.
+    assert.equal(result.failed, 0);
+    assert.equal(result.selected, 3);
+    assert.equal(result.wavRoute, 'studio');
+    assert.match(await app.textContent('#outcome-file'), new RegExp(RESULT_FILE));
+
+    // Task 4.3 offers the resume; 4.2 only has to leave it behind — and hand the lock back.
+    const after = await storage(app);
+    assert.equal(after.job.phase, 'done');
+    assert.equal(after.activeJob, undefined, 'the single-run lock must be released when the run ends');
+  } finally {
+    await h.close();
+  }
+});
+
+test('E-5: a take that is still rendering is waited for rather than silently skipped', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    // The app lists the workspace once and the engine lists it once; from the third listing on,
+    // the mock reports the streaming take as finished — so the run only reaches 4/4 by waiting.
+    const mock = await installMockSuno(h.context, {
+      fixturesDir, wavSeconds: 'clip', completeAfterListCalls: 2,
+    });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    await app.click('#sel-all');
+    await app.click('#start');
+    await waitForOutcome(app);
+
+    assert.equal(await app.textContent('#prog-count'), '4/4 exported');
+    assert.deepEqual(await resultTexts(app), ['Saved', 'Saved', 'Saved', 'Saved']);
+
+    const listCalls = mock.requests.filter((r) => /^\/api\/project\/[^/]+$/.test(r.path) && r.query.page === '1');
+    assert.ok(listCalls.length >= 3, `the render wait must re-list; saw ${listCalls.length} listing(s)`);
+
+    const names = await opfsNames(app);
+    assert.equal(names.filter((n) => n.endsWith('.wav')).length, 4);
+    assert.equal((await opfsJson(app, RESULT_FILE)).ok, 4);
+  } finally {
+    await h.close();
+  }
+});
+
+test('E-5: stopping a run still writes a result file, and no take is reported as finished', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    // Every poll answers "processing", so the run parks in `downloading` until the test moves it.
+    const mock = await installMockSuno(h.context, {
+      fixturesDir, wavSeconds: 'clip', studioBehaviour: () => ({ ok: true, status: 'processing' }),
+    });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    await app.click('#start');
+    await app.waitForFunction(
+      () => document.querySelector('#prog-phase .text').textContent === 'Downloading',
+      null, { timeout: 60000 });
+
+    await app.click('#stop');
+    // Let the WAVs become available now: the engine asks for a signed URL before it looks at the
+    // cancel again, and this is what proves the cancel wins over an URL that has just arrived.
+    mock.setStudioBehaviour('ready-after:1');
+    await waitForOutcome(app);
+
+    assert.match(await app.textContent('#outcome-line'), /stopped/i);
+    assert.equal(await app.textContent('#prog-phase .text'), 'Stopped');
+
+    // Nothing may be reported as saved, and the result file must exist anyway — a cancelled run
+    // still has to answer "what did I get".
+    assert.deepEqual(await opfsNames(app), [RESULT_FILE]);
+    const result = await opfsJson(app, RESULT_FILE);
+    assert.equal(result.ok, 0);
+    assert.ok(result.clips.every((c) => c.ok === false), JSON.stringify(result.clips));
+  } finally {
+    await h.close();
+  }
+});
+
+test('E-5: while a run is in flight, every control that could change what it is doing is locked', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    const mock = await installMockSuno(h.context, {
+      fixturesDir, wavSeconds: 'clip', studioBehaviour: () => ({ ok: true, status: 'processing' }),
+    });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    await app.click('#start');
+    await app.waitForFunction(
+      () => document.querySelector('#prog-phase .text').textContent === 'Downloading',
+      null, { timeout: 60000 });
+
+    const locked = await app.evaluate(() => ({
+      workspaces: document.getElementById('ws-panel').classList.contains('locked'),
+      search: document.getElementById('ws-search').disabled,
+      only: document.getElementById('only').disabled,
+      selAll: document.getElementById('sel-all').disabled,
+      ticks: [...document.querySelectorAll('#clip-rows input[type=checkbox]')].every((c) => c.disabled),
+      pickDir: document.getElementById('pick-dir').disabled,
+      changeDir: document.getElementById('change-dir').disabled,
+      wait: document.getElementById('wait').disabled,
+      waitMin: document.getElementById('wait-min').disabled,
+      preview: document.getElementById('preview').disabled,
+      start: document.getElementById('start').disabled,
+      stop: !document.getElementById('stop').hidden,
+    }));
+    for (const [what, on] of Object.entries(locked)) {
+      assert.equal(on, true, `${what} must be locked while a run is in flight`);
+    }
+
+    // ...and unlocked again once it is over, or the screen is dead after one export.
+    await app.click('#stop');
+    mock.setStudioBehaviour('ready-after:1');
+    await waitForOutcome(app);
+    assert.equal(await app.evaluate(() => document.getElementById('ws-search').disabled), false);
+    assert.equal(await app.evaluate(() => document.getElementById('stop').hidden), true);
+  } finally {
+    await h.close();
+  }
+});
+
+test('E-5: the running job is in storage under the single-run lock, so 4.3 can offer a resume', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    const mock = await installMockSuno(h.context, {
+      fixturesDir, wavSeconds: 'clip', studioBehaviour: () => ({ ok: true, status: 'processing' }),
+    });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    await app.click('#start');
+    await app.waitForFunction(
+      () => document.querySelector('#prog-phase .text').textContent === 'Downloading',
+      null, { timeout: 60000 });
+
+    const during = await storage(app);
+    assert.ok(during.job, 'the job must be persisted while it runs');
+    assert.notEqual(during.job.phase, 'idle');
+    assert.equal(during.job.workspace.name, LAKESIDE);
+    assert.equal(during.activeJob.jobId, during.job.jobId, 'the lock must name the running job');
+
+    await app.click('#stop');
+    mock.setStudioBehaviour('ready-after:1');
+    await waitForOutcome(app);
+
+    const after = await storage(app);
+    assert.equal(after.job.phase, 'stopped');
+    assert.equal(after.activeJob, undefined);
+  } finally {
+    await h.close();
+  }
+});

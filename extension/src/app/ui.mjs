@@ -21,7 +21,7 @@
  */
 import {
   applyOnly, collectPages, matchWorkspace, planFiles, fmtDur,
-  billingShape, decideWavRoute,
+  billingShape, decideWavRoute, newJob, summary,
 } from '../core/download-core.mjs';
 
 /** planFiles' ceiling for the extension: it cannot see the output folder's path. See core/naming.mjs. */
@@ -30,11 +30,12 @@ const WS_MAX_PAGES = 20;
 const CLIP_MAX_PAGES = 60;
 
 /**
- * Task 4.2 replaces this with the real engine call. Until then Start stays disabled no matter how
- * many rows are ticked: a button that looks ready and does nothing teaches the user to distrust
- * the whole screen, and there is no honest way to label it otherwise.
+ * engine.mjs builds this sentence when quotaGuard refuses a batch, and it is the ONLY place the
+ * numbers survive — the job records the message, not the shortfall. Matching it here is a
+ * deliberate coupling to that one string (engine.mjs, phase 'preparing'); when it does not match,
+ * the fatal is shown verbatim instead, so the coupling can only ever cost a nicer sentence.
  */
-const ENGINE_WIRED = false;
+const QUOTA_RE = /^(\d+) download\(s\) left this period, (\d+) needed/;
 
 const msgOf = (e) => String((e && e.message) || e);
 
@@ -48,14 +49,20 @@ const msgOf = (e) => String((e && e.message) || e);
  * @param {string} deps.version                 the running build, from the manifest
  * @param {string[]} deps.probes                doctor.mjs PROBES, in order
  * @param {(o: {onProbe: Function}) => Promise<{allOk: boolean}>} deps.runDoctor
+ * @param {{run: Function}} deps.engine         ./engine.mjs (injected so a test can fake a run)
+ * @param {object} deps.store                   ./store.mjs, already bound to `chrome` by main.mjs
+ * @param {{fetchWav: Function, sleep: Function, now: Function, newJobId: Function}} deps.runtime
  * @returns {{init: () => Promise<void>}}
  */
-export function createUi({ document, strings: S, client, outMode, outputDir, version, probes, runDoctor }) {
+export function createUi({
+  document, strings: S, client, outMode, outputDir, version, probes, runDoctor,
+  engine, store, runtime,
+}) {
   const $ = (sel) => document.querySelector(sel);
   const set = (el, text) => { if (el) el.textContent = text; };
   const show = (el, on) => { if (el) el.hidden = !on; };
 
-  // ── the whole of the page's state. Task 4.2 hands `out` and the ticked ids to the engine.
+  // ── the whole of the page's state.
   const state = {
     workspaces: [],
     ws: null,
@@ -63,7 +70,13 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
     plan: [],
     picked: new Set(),
     out: null,
-    rows: new Map(), // clip id → { tr, cb }
+    rows: new Map(),      // clip id → { tr, cb, dot, text }
+    running: false,
+    job: null,
+    controller: null,
+    // The last verdict painted into each row, so a repaint touches only the cells that moved.
+    // Repainting the whole table on every engine event makes a 60-clip list flicker for minutes.
+    painted: new Map(),
   };
 
   // ───────────────────────────────────────────────────────────────── chrome (the static labels)
@@ -96,13 +109,24 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
     set($('#clips thead .dur'), cols.duration);
     set($('#clips thead .title'), cols.title);
     set($('#clips thead .file'), cols.file);
+    set($('#clips thead .result'), S.run.resultColumn);
 
     set($('#outdir .k'), S.output.title);
     set($('#pick-dir'), S.output.pick);
     set($('#regrant-dir'), S.output.regrant);
     set($('#change-dir'), S.output.change);
     set($('#start'), S.start);
-    $('#start').title = S.startPending;
+    set($('#preview'), S.run.preview);
+    set($('#stop'), S.run.stop);
+    set($('#wait-text'), S.run.waitFor);
+    set($('#wait-min-text'), S.run.waitMinutes);
+    $('#wait-min').setAttribute('aria-label', S.run.waitMinutes);
+
+    set($('#progress-title'), S.run.title);
+    set($('#stat-bytes .k'), S.run.bytesLabel);
+    set($('#stat-route .k'), S.run.routeLabel);
+    set($('#stat-allow .k'), S.run.allowanceLabel);
+    set($('#quota-open'), S.run.quotaOpen);
 
     set($('#doctor summary'), S.doctor.title);
     set($('#doctor-run'), S.doctor.run);
@@ -211,7 +235,9 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
       when.textContent = shortDate(w.created_at);
       li.append(when);
 
-      const pick = () => selectWorkspace(w);
+      // C20's belt: the storage lock stops a second *tab*, this stops the same tab from
+      // re-listing the clips out from under a run that is using them.
+      const pick = () => { if (!state.running) selectWorkspace(w); };
       li.addEventListener('click', pick);
       li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       ul.append(li);
@@ -230,6 +256,7 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
    * click the single remaining row is a step the data does not require.
    */
   function onSearch(q) {
+    if (state.running) return;
     const query = q.trim();
     if (!query) {
       note($('#ws-note'), state.workspaces.length ? '' : S.workspaces.empty);
@@ -363,9 +390,20 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
       file.className = 'file';
       file.textContent = p.file + S.clips.wavExt;
 
-      tr.append(pick, status, dur, title, file);
+      // The run's verdict for this take. Built empty and kept empty until a job exists — the
+      // column itself is folded away by CSS until `#clips` is marked as having run.
+      const result = document.createElement('td');
+      result.className = 'result';
+      const rdot = document.createElement('span');
+      rdot.className = 'dot';
+      const rtext = document.createElement('span');
+      rtext.className = 'result-text';
+      result.append(rdot, rtext);
+
+      cb.disabled = state.running;
+      tr.append(pick, status, dur, title, file, result);
       tbody.append(tr);
-      state.rows.set(p.id, { tr, cb });
+      state.rows.set(p.id, { tr, cb, dot: rdot, text: rtext });
     }
   }
 
@@ -401,9 +439,27 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
     }
     const n = state.picked.size;
     set($('#clips-count'), state.plan.length ? S.clips.selected(n, state.plan.length) : '');
-    // core/select.mjs is explicit about who owns this rule: with nothing ticked the caller must
-    // NOT start, because an empty selector list means "no filter" and the whole workspace runs.
-    $('#start').disabled = !ENGINE_WIRED || n === 0;
+    syncActions();
+  }
+
+  /**
+   * Start and Preview, and the one sentence that says why they are grey. Three reasons, and each
+   * one has to be nameable — a disabled button with no explanation is the commonest way a user
+   * decides an extension is broken.
+   *
+   * The zero-ticks rule is core/select.mjs's, not a nicety: an empty `onlyIds` means "no filter"
+   * to applyOnly, so starting with nothing ticked would export the entire workspace.
+   */
+  function syncActions() {
+    const n = state.picked.size;
+    const why = state.running ? S.run.running
+      : !state.out ? S.run.needFolder
+        : n === 0 ? S.run.needPicks : '';
+    for (const sel of ['#start', '#preview']) {
+      const b = $(sel);
+      b.disabled = !!why;
+      b.title = why || S.run.ready(n);
+    }
   }
 
   // ───────────────────────────────────────────────────────────────── output folder
@@ -416,9 +472,17 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
     };
 
     if (outMode === 'opfs') {
-      state.out = null;
-      set(v, S.output.opfs);
-      return only(null);
+      // The E2E mode. It is a real OutputDir — the same HandleOutputDir the FSA path uses — so
+      // the engine runs against it unchanged; it just lives inside the browser's own origin.
+      try {
+        state.out = await outputDir.opfsDir();
+        set(v, S.output.opfs);
+      } catch (e) {
+        state.out = null;
+        set(v, S.output.failed(msgOf(e)));
+      }
+      only(null);
+      return syncActions();
     }
     let res;
     try {
@@ -430,18 +494,21 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
     if (!res) {
       state.out = null;
       set(v, S.output.none);
-      return only('pick');
+      only('pick');
+      return syncActions();
     }
     if (res.needsGesture) {
       // Deliberately not folded into the restore: requestPermission() throws outside a user
       // gesture, which is exactly why output-dir.mjs splits the two.
       state.out = null;
       set(v, `${res.name} — ${S.output.regrantNeeded}`);
-      return only('regrant');
+      only('regrant');
+      return syncActions();
     }
     state.out = res;
     set(v, res.name);
     only('change');
+    syncActions();
   }
 
   function wireOutput() {
@@ -456,6 +523,260 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
     $('#pick-dir').addEventListener('click', guard(() => outputDir.pickFsaDir()));
     $('#regrant-dir').addEventListener('click', guard(() => outputDir.regrantFsaDir()));
     $('#change-dir').addEventListener('click', guard(() => outputDir.forgetFsaDir()));
+  }
+
+  // ───────────────────────────────────────────────────────────────── the run
+
+  /**
+   * Everything that must not move while the engine is using it. The storage lock (C20) stops a
+   * second TAB; this stops the same tab — re-listing a workspace, unticking a take or swapping
+   * the output folder mid-run would all change the ground under a job already reading it.
+   */
+  function setLocked(on) {
+    state.running = on;
+    $('#ws-panel').classList.toggle('locked', on);
+    $('#ws-search').disabled = on;
+    $('#only').disabled = on;
+    $('#sel-all').disabled = on;
+    $('#sel-complete').disabled = on;
+    $('#pick-dir').disabled = on;
+    $('#regrant-dir').disabled = on;
+    $('#change-dir').disabled = on;
+    $('#wait').disabled = on;
+    $('#wait-min').disabled = on;
+    for (const row of state.rows.values()) row.cb.disabled = on;
+    show($('#stop'), on);
+    $('#stop').disabled = false;
+    syncActions();
+  }
+
+  const optionsFromForm = () => ({
+    wait: $('#wait').checked,
+    // A blank or a zero would turn "wait" into "do not wait" while the checkbox still says it
+    // will — so the box has the floor core/job.mjs documents, not whatever was typed.
+    waitTimeoutMin: Math.max(1, Math.round(Number($('#wait-min').value) || 20)),
+  });
+
+  /**
+   * storage.local writes, serialised and coalesced.
+   *
+   * The engine emits an event per log line and six transfer workers log at once, so unserialised
+   * `set` calls would interleave and an older job could be the last writer — the resume Task 4.3
+   * offers would then be built on a stale row. One chain, and only the newest job is ever
+   * written. The heartbeat rides along whenever another file has landed, which is exactly the
+   * cadence store.mjs's ACTIVE_TTL_MS was sized for.
+   */
+  let saveTail = Promise.resolve();
+  let savePending = null;
+  let savedOk = -1;
+  function persist(job) {
+    savePending = job;
+    saveTail = saveTail.then(async () => {
+      const j = savePending;
+      savePending = null;
+      if (!j) return;
+      await store.saveJob(j);
+      const ok = summary(j).ok;
+      if (ok !== savedOk) {
+        savedOk = ok;
+        await store.heartbeat(j.jobId);
+      }
+    }).catch(() => { /* a failed write must never take the run down with it */ });
+  }
+
+  const phaseDot = (phase) => (phase === 'done' ? 'ok' : phase === 'failed' ? 'bad'
+    : phase === 'stopped' ? 'muted' : 'work');
+
+  /**
+   * `pending` is one job state and it means two different things to the person watching. The
+   * engine emits no per-attempt event, so the UI cannot claim a take is transferring RIGHT NOW
+   * without inventing it; what it can prove is that the transfer pool is running, and "Queued"
+   * says that and nothing more. (Reported rather than fixed here: a `{ attempts }` patch emitted
+   * at the top of each attempt in engine.mjs would let this row say "Downloading" honestly.)
+   */
+  const OVER = new Set(['done', 'stopped', 'failed']);
+
+  function verdictOf(clip, phase) {
+    if (clip.status !== 'pending') return clip.status;
+    if (phase === 'downloading') return 'queued';
+    // The run is over and this take never happened. "Waiting" here would promise a transfer that
+    // nothing is going to start — the commonest way a cancelled run is misread as still going.
+    if (OVER.has(phase)) return 'not-run';
+    return 'waiting';
+  }
+
+  const verdictDot = {
+    ok: 'ok', skipped: 'muted', failed: 'bad', 'not-attempted': 'bad',
+    queued: 'work', waiting: 'muted', 'not-run': 'muted',
+  };
+
+  const usageText = (u) => (u && typeof u.current_period_downloads_used === 'number'
+    ? S.allowance(u.current_period_downloads_used, u.current_period_downloads_limit)
+    : S.unknown);
+
+  function paintJob(job) {
+    const s = summary(job);
+    set($('#prog-phase .text'), S.run.phase[job.phase] || job.phase);
+    $('#prog-phase .dot').className = `dot ${phaseDot(job.phase)}`;
+    set($('#prog-count'), S.run.progress(s.ok, s.selected));
+
+    // Settled, NOT summary.ok + summary.failed: `failed` counts everything that is not ok,
+    // including the takes the run has not reached yet, so that sum reads 100 % from the first
+    // event onwards. The bar has to mean "how much of this is decided".
+    let settled = 0;
+    let bytes = 0;
+    for (const id of job.order) {
+      const c = job.clips[id];
+      if (!c) continue;
+      if (c.status !== 'pending') settled += 1;
+      if (c.size) bytes += c.size;
+    }
+    $('#prog-fill').style.width = `${s.selected ? Math.round((settled / s.selected) * 100) : 0}%`;
+
+    set($('#stat-bytes .v'), S.run.bytes(bytes));
+    set($('#stat-route .v'), job.wavRoute ? (S.route[job.wavRoute] || job.wavRoute) : S.unknown);
+    set($('#stat-allow .v'), job.usageBefore
+      ? S.run.allowanceMove(usageText(job.usageBefore), usageText(job.usageAfter))
+      : S.unknown);
+
+    const last = job.log[job.log.length - 1];
+    set($('#prog-log'), last ? last.msg : '');
+
+    // Only the cells that actually moved. A 60-row table repainted on every log event flickers
+    // for the whole run, and the row the user is watching jumps under the pointer.
+    for (const id of job.order) {
+      const row = state.rows.get(id);
+      const c = job.clips[id];
+      if (!row || !c) continue;
+      const verdict = verdictOf(c, job.phase);
+      const key = `${verdict}|${c.error || ''}`;
+      if (state.painted.get(id) === key) continue;
+      state.painted.set(id, key);
+      row.dot.className = `dot ${verdictDot[verdict] || 'muted'}`;
+      row.text.textContent = S.run.clipStatus[verdict] || verdict;
+      // Task 5.2 maps engine wording onto user wording. Until then the engine's own sentence is
+      // the true one, and it stays on the row that failed rather than in a dialog that hides
+      // which take it was.
+      if (c.error) row.tr.title = c.error;
+      else row.tr.removeAttribute('title');
+    }
+  }
+
+  function paintOutcome(job, dryRun) {
+    const s = summary(job);
+    const quota = job.fatal ? QUOTA_RE.exec(job.fatal) : null;
+
+    let line;
+    if (dryRun) line = S.run.previewSummary(s.selected, job.outDirName || '');
+    else if (job.fatal) line = S.run.failedSummary(job.fatal);
+    else if (job.phase === 'stopped') line = S.run.stoppedSummary(s.ok, s.selected);
+    else line = S.run.doneSummary(s.ok, s.selected, s.skipped);
+    set($('#outcome-line'), line);
+
+    note($('#outcome-tripped'), job.tripped ? S.run.trippedSummary(job.tripped) : '');
+    // A dry run writes nothing at all (engine C19), so there is no result file to point at.
+    note($('#outcome-file'), dryRun ? '' : S.run.resultFile(job.outDirName || ''));
+
+    const fails = $('#outcome-fails');
+    fails.replaceChildren();
+    if (!dryRun) {
+      for (const id of job.order) {
+        const c = job.clips[id];
+        if (!c || c.status === 'ok' || c.status === 'skipped' || c.status === 'pending') continue;
+        const li = document.createElement('li');
+        li.textContent = S.run.failure(`${c.file}${S.clips.wavExt}`, c.error || '');
+        fails.append(li);
+      }
+    }
+    show(fails, fails.childElementCount > 0);
+
+    // §0 principle 2: running out of allowance is told as a number and a way to the account page.
+    // There is no "continue anyway" here, and nowhere in this file one could be added — the route
+    // and the guard are decided by the engine from the account's own features.
+    if (quota) set($('#quota-msg'), S.run.quotaShort(Number(quota[2]) - Number(quota[1])));
+    show($('#quota'), !!quota);
+    show($('#outcome'), true);
+  }
+
+  /**
+   * engine.mjs calls `onChange` from INSIDE its per-clip try/catch, so a renderer that throws is
+   * recorded as a failed transfer — a UI bug reported to the user as a download error, with a
+   * retry and possibly a download spent on it. Nothing in here may escape.
+   */
+  function onJobChange(job, dryRun) {
+    try {
+      state.job = job;
+      paintJob(job);
+      if (!dryRun) persist(job);
+    } catch { /* see above: a broken repaint must not be charged to the transfer */ }
+  }
+
+  async function startRun({ dryRun }) {
+    if (state.running || !state.out || !state.picked.size || !state.ws) return;
+    note($('#run-note'), '');
+
+    const opts = optionsFromForm();
+    const job = newJob({
+      workspace: { id: state.ws.id, name: state.ws.name },
+      outDirName: state.out.name,
+      options: { onlyIds: [...state.picked], wait: opts.wait, waitTimeoutMin: opts.waitTimeoutMin, dryRun },
+      version,
+      now: runtime.now(),
+      id: runtime.newJobId(),
+    });
+
+    // C20. A preview writes no file and touches no stored job, so it takes no lock: refusing a
+    // read-only plan because another tab is downloading would be a refusal with nothing behind it.
+    if (!dryRun) {
+      let mine = false;
+      try {
+        mine = await store.acquireActive(job.jobId);
+      } catch {
+        mine = false;
+      }
+      if (!mine) return note($('#run-note'), S.run.busy);
+    }
+
+    state.painted.clear();
+    state.job = job;
+    $('#clips').classList.add('has-run');
+    show($('#outcome'), false);
+    show($('#quota'), false);
+    show($('#progress'), true);
+    paintJob(job);
+    setLocked(true);
+
+    const controller = new AbortController();
+    state.controller = controller;
+
+    let final = job;
+    try {
+      final = await engine.run(job, {
+        client,
+        out: state.out,
+        fetchWav: runtime.fetchWav,
+        sleep: runtime.sleep,
+        now: runtime.now,
+        version,
+        signal: controller.signal,
+      }, { onChange: (j) => onJobChange(j, dryRun) });
+    } catch (e) {
+      // engine.run folds its own failures into job.fatal and still returns; reaching here means
+      // the call itself broke, and the screen must say so rather than sit on a stage forever.
+      final = { ...state.job, fatal: msgOf(e), phase: 'failed' };
+      if (!dryRun) persist(final);
+    } finally {
+      state.controller = null;
+      setLocked(false);
+      if (!dryRun) {
+        try {
+          await store.releaseActive();
+        } catch { /* the TTL in store.mjs clears an abandoned lock anyway */ }
+      }
+    }
+    state.job = final;
+    paintJob(final);
+    paintOutcome(final, dryRun);
   }
 
   // ───────────────────────────────────────────────────────────────── doctor
@@ -551,6 +872,16 @@ export function createUi({ document, strings: S, client, outMode, outputDir, ver
       $('#only').addEventListener('input', (e) => onOnly(e.target.value));
       $('#sel-all').addEventListener('click', pickAll);
       $('#sel-complete').addEventListener('click', pickComplete);
+      $('#preview').addEventListener('click', () => { startRun({ dryRun: true }); });
+      $('#start').addEventListener('click', () => { startRun({ dryRun: false }); });
+      $('#stop').addEventListener('click', () => {
+        // Disabled on the way out so a second click cannot land while the engine unwinds;
+        // setLocked() enables it again for the next run.
+        $('#stop').disabled = true;
+        if (state.controller) state.controller.abort();
+      });
+      // The account page is suno.com, and only suno-client.mjs may name that URL (U-20).
+      $('#quota-open').addEventListener('click', () => { client.openSunoTab(); });
       await boot();
     },
   };

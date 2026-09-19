@@ -133,9 +133,16 @@ test('E-4: signed in, the screen answers "what will this cost and which takes am
     rows = await readRows(app);
     assert.deepEqual(rows.filter((r) => r.checked).map((r) => r.id).sort(), [NIGHT_A, NIGHT_B].sort());
 
-    // ── Start is not wired to the engine until Task 4.2, and a button that looks ready but does
-    // nothing is worse than a disabled one.
-    assert.equal(await app.locator('#start').isDisabled(), true);
+    // ── Start is live as of Task 4.2, and it is only live when both halves of the decision are
+    // made: a folder to write into (OPFS here) and at least one take ticked. Untick everything
+    // and it must go back to grey — an empty `onlyIds` means "no filter" to core/select.mjs, so
+    // a Start that stayed enabled there would export the whole workspace.
+    assert.equal(await app.locator('#start').isDisabled(), false);
+    assert.equal(await app.locator('#preview').isDisabled(), false);
+    await app.fill('#only', 'zzz-no-such-take');
+    await app.waitForFunction(() => document.getElementById('start').disabled, null, { timeout: 10000 });
+    await app.fill('#only', 'night');
+    await app.waitForFunction(() => !document.getElementById('start').disabled, null, { timeout: 10000 });
 
     // ── output folder. opfs is the E2E mode; it must say so rather than pretending to be a folder.
     assert.match(await app.textContent('#outdir'), /OPFS/);

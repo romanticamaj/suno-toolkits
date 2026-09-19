@@ -54,7 +54,13 @@ function sunoHtml(loggedIn) {
  * @param {import('playwright').BrowserContext} context
  * @param {object} o
  * @param {string} o.fixturesDir        directory holding billing.json / project-me.page1.json / project.page1.json
- * @param {number} [o.wavSeconds]       length of the WAV the S3 mock synthesises
+ * @param {number|'clip'} [o.wavSeconds]  length of the WAV the S3 mock synthesises. `'clip'` uses
+ *   the duration the clip fixture reports, which is what core/wav.mjs checks a landed file's size
+ *   against — a fixed 2 s WAV for a 2-minute clip verifies as "truncated?" and fails the download.
+ * @param {number|null} [o.completeAfterListCalls]  once the workspace listing has been served this
+ *   many times, every later listing reports each clip as `complete`. That is how a take that is
+ *   still rendering can be made to finish DURING a run, which is the only way to exercise the
+ *   engine's render wait (C5) without a 20-minute test.
  * @param {boolean} [o.loggedIn]        false serves a suno.com page with no window.Clerk
  * @param {string|Function} [o.studioBehaviour]  'ready-after:N' | 'rate_limited-then-ready' | 'error' | 'http:403'
  * @returns {Promise<{requests: Array<{method:string,path:string,query:object,headers:object}>,
@@ -63,16 +69,27 @@ function sunoHtml(loggedIn) {
 export async function installMockSuno(context, {
   fixturesDir,
   wavSeconds = 2,
+  completeAfterListCalls = null,
   loggedIn = true,
   studioBehaviour = 'ready-after:1',
 } = {}) {
   const requests = [];
   const studioCalls = new Map();
+  let listCalls = 0;
   let behaviour = behaviourFromSpec(studioBehaviour);
 
   const fixture = name => JSON.parse(fs.readFileSync(path.join(fixturesDir, name), 'utf8'));
   const json = (route, body, status = 200) =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+  /** `'clip'` means "as long as the fixture says this take is" — see the wavSeconds note above. */
+  const secondsFor = (clipId) => {
+    if (wavSeconds !== 'clip') return wavSeconds;
+    for (const pc of fixture('project.page1.json').project_clips) {
+      if (pc.clip && pc.clip.id === clipId) return Number(pc.clip.metadata?.duration) || 2;
+    }
+    return 2;
+  };
 
   const record = (request, url) => requests.push({
     method: request.method(),
@@ -108,9 +125,17 @@ export async function installMockSuno(context, {
     if (project) {
       // Any workspace id answers with the same clips: which workspace was asked for is already
       // asserted through `requests`, and one clip list keeps the fixtures honest about naming.
-      return json(route, page >= 2
-        ? { project_clips: [], clip_count: 4 }
-        : fixture('project.page1.json'));
+      if (page >= 2) return json(route, { project_clips: [], clip_count: 4 });
+      const body = fixture('project.page1.json');   // re-read per call, so mutating it is safe
+      listCalls += 1;
+      if (completeAfterListCalls !== null && listCalls > completeAfterListCalls) {
+        // `error` is a terminal verdict in Suno's own vocabulary; only the still-rendering
+        // statuses are allowed to finish, or the mock would resurrect a failed take.
+        for (const pc of body.project_clips) {
+          if (pc.clip && pc.clip.status !== 'error') pc.clip.status = 'complete';
+        }
+      }
+      return json(route, body);
     }
 
     const studio = /^\/api\/studio\/clip\/([^/]+)\/download$/.exec(p);
@@ -132,7 +157,7 @@ export async function installMockSuno(context, {
     // The clip id is taken from the URL so the bytes are stamped with whatever take was asked
     // for — that stamp is what wav.mjs verifies, and it is how a "wrong take" can be staged.
     const clipId = path.basename(url.pathname).replace(/\.wav$/i, '');
-    const bytes = makeWav({ seconds: wavSeconds, clipId });
+    const bytes = makeWav({ seconds: secondsFor(clipId), clipId });
     await route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.from(bytes) });
   });
 

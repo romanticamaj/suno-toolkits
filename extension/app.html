@@ -71,6 +71,7 @@
                 <th class="dur"></th>
                 <th class="title"></th>
                 <th class="file"></th>
+                <th class="result"></th>
               </tr>
             </thead>
             <tbody id="clip-rows"></tbody>
@@ -86,8 +87,55 @@
             <button id="regrant-dir" type="button" hidden></button>
             <button id="change-dir" type="button" hidden></button>
           </div>
-          <button id="start" type="button" disabled></button>
+
+          <!-- The only two knobs there are. 站長決策 §0 principle 2: no force, no legacy route,
+               no allowance bypass — not hidden, not disabled, simply absent from the markup. -->
+          <div id="options">
+            <label class="opt"><input id="wait" type="checkbox" checked /><span id="wait-text"></span></label>
+            <label class="opt" for="wait-min"><span id="wait-min-text"></span></label>
+            <input id="wait-min" type="number" min="1" step="1" value="20" />
+          </div>
+
+          <div id="run-actions">
+            <button id="preview" type="button" disabled></button>
+            <button id="start" type="button" disabled></button>
+            <button id="stop" type="button" hidden></button>
+          </div>
+          <p id="run-note" class="note" hidden></p>
         </footer>
+
+        <!-- The run's own region. Hidden until a run starts: an empty progress strip on first
+             load would read as a job that is already going. -->
+        <section id="progress" hidden>
+          <div class="panel-head">
+            <h2 id="progress-title"></h2>
+            <span id="prog-phase" class="pill"><span class="dot"></span><span class="text"></span></span>
+            <span id="prog-count" class="note"></span>
+          </div>
+
+          <div id="prog-bar"><span id="prog-fill"></span></div>
+
+          <div id="prog-stats">
+            <span id="stat-bytes" class="pill"><span class="k"></span><span class="v"></span></span>
+            <span id="stat-route" class="pill"><span class="k"></span><span class="v"></span></span>
+            <span id="stat-allow" class="pill"><span class="k"></span><span class="v"></span></span>
+          </div>
+
+          <!-- The engine's own latest log line, verbatim. Task 5.2 maps these to user-readable
+               wording; until then a true sentence beats an invented one. -->
+          <p id="prog-log"></p>
+
+          <div id="outcome" hidden>
+            <p id="outcome-line"></p>
+            <p id="outcome-tripped" hidden></p>
+            <p id="outcome-file" hidden></p>
+            <ul id="outcome-fails" hidden></ul>
+            <div id="quota" hidden>
+              <p id="quota-msg"></p>
+              <button id="quota-open" type="button"></button>
+            </div>
+          </div>
+        </section>
       </div>
 
       <!-- Rows are built from doctor.mjs's PROBES so the two cannot drift; a probe added there

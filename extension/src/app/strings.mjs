@@ -104,9 +104,87 @@ export const en = {
   },
 
   start: 'Start export',
-  // Task 4.2 wires the engine; until then the button explains its own greyed-out state rather
-  // than leaving the user clicking at nothing.
-  startPending: 'Downloading is wired up in the next step',
+
+  /**
+   * The run: its two options, its three buttons, the live progress and the closing report.
+   *
+   * 站長決策 §0 principle 2 shows up here as an absence — there is no word in this table for a
+   * "force" or a "legacy route" control, because there is no such control. When the account has
+   * run out of downloads the user is told how many short they are and offered suno.com, and that
+   * is the whole of it.
+   */
+  run: {
+    title: 'Export',
+    waitFor: 'Wait for takes that are still rendering',
+    waitMinutes: 'for up to (minutes)',
+    preview: 'Preview',
+    stop: 'Stop',
+    // Why Start is greyed out, on the button's own tooltip rather than in a message the user has
+    // to go looking for.
+    needFolder: 'Choose a folder to save into first',
+    needPicks: 'Tick at least one take',
+    running: 'An export is already running',
+    ready: (n) => (n === 1 ? 'Export 1 take' : `Export ${n} takes`),
+    busy: 'Another tab is already exporting. Finish or close it, then try again.',
+
+    phaseLabel: 'Stage',
+    // The engine's phases, in the words of the thing the user is waiting for rather than the
+    // words of the state machine.
+    phase: {
+      idle: 'Ready',
+      billing: 'Reading your plan',
+      listing: 'Listing the workspace',
+      waiting: 'Waiting for renders',
+      planning: 'Naming the files',
+      resuming: 'Checking what is already saved',
+      preparing: 'Asking Suno for the WAVs',
+      downloading: 'Downloading',
+      finishing: 'Writing the result file',
+      done: 'Done',
+      stopped: 'Stopped',
+      failed: 'Failed',
+    },
+    progress: (ok, total) => `${ok}/${total} exported`,
+
+    bytesLabel: 'Downloaded',
+    bytes: (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} kB`),
+    routeLabel: 'Route',
+    allowanceLabel: 'Downloads used',
+    allowanceMove: (before, after) => `${before} → ${after}`,
+
+    resultColumn: 'Export',
+    /**
+     * Per-take verdicts. `waiting` and `queued` are the same job state (`pending`) told apart by
+     * the phase: the engine emits no per-attempt event, so the UI cannot honestly claim a take is
+     * being transferred right now. "Queued" is what it can prove once the pool is running.
+     */
+    clipStatus: {
+      waiting: 'Waiting',
+      queued: 'Queued',
+      'not-run': 'Not exported',
+      ok: 'Saved',
+      skipped: 'Already saved',
+      failed: 'Failed',
+      'not-attempted': 'Not attempted',
+    },
+
+    previewSummary: (n, dir) => `${n === 1 ? '1 file' : `${n} files`} would be written to ${dir}. `
+      + 'Nothing has been written yet — this was a preview.',
+    doneSummary: (ok, total, skipped) => `Done — ${ok} of ${total} exported`
+      + (skipped ? `, ${skipped} already on disk` : '') + '.',
+    stoppedSummary: (ok, total) => `Stopped — ${ok} of ${total} exported before you stopped it.`,
+    failedSummary: (why) => `The export stopped: ${why}`,
+    trippedSummary: (why) => `Stopped to protect your allowance: ${why}`,
+    resultFile: (dir) => `Result file written to ${dir}/_download_result.json`,
+    failuresTitle: 'Not exported:',
+    failure: (file, why) => `${file} — ${why}`,
+
+    // The allowance is short. No bypass is offered, because none exists (§0 principle 2).
+    quotaShort: (n) => (n === 1
+      ? 'You are 1 download short of this batch for this period.'
+      : `You are ${n} downloads short of this batch for this period.`),
+    quotaOpen: 'Open suno.com',
+  },
 
   doctor: {
     title: 'Doctor',
