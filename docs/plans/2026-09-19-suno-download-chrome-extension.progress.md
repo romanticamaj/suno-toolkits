@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T12:16:39.279Z
+更新：2026-09-19T12:47:04.068Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -20,8 +20,8 @@
 | 3.5 | done | 1 | 20b86ea | opus ✓ / sonnet ✓ | sample-synthetic；結果檔 key 順序雙向釘住 |
 | 4.1 | done | 1 | 6126ea0 | opus ✓ / sonnet ✓ | DESIGN.md 定案；截圖已由 orchestrator 目視 |
 | 4.2 | done | 2 | 688149b, 2629447 | opus ✓ / sonnet ✓ | 第 2 輪修窄寬 grid 漏 prog；M-8 兩分頁互斥已自動化證明；停止延遲實測 4 min（引擎待修） |
-| 4.3 | in-progress | 1 | | | |
-| 5.1 | todo | | | | |
+| 4.3 | done | 1 | 8e5aa63 | opus ✓ / sonnet ✓ | zh_TW/en、consent、主題三態、字串守門、aria；E2E 冷啟動一次 flake（timeout 60 s） |
+| 5.1 | in-progress | 1 | | | |
 | 5.2 | todo | | | | |
 | 5.3 | todo | | | | |
 | 5.4 | todo | | | | |
@@ -53,6 +53,7 @@
   不花 credits、不花 download allowance。
 
 - [ ] M-2（Task 4.2）：fsa 模式下未選資料夾 → Start disabled 並提示先選資料夾；選資料夾用 showDirectoryPicker 無法自動化，請在真 Chrome 點一次確認（不花 credits）。
+- [ ] M-13（Task 4.3）：用 en-US 與 zh-TW 顯示語言的 Chrome 各首裝一次，確認開起來就是對的語言（E2E 刻意釘住語言，這條只有單元測試）。不花 credits。
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
 ## 已回填的待驗證事實
@@ -83,6 +84,7 @@
 - Task 5.1（或任何再碰 doctor.mjs 的 task）：新增 test/doctor.test.mjs 用注入的假 chrome/client/outputDir 釘住 D5 五種 detail（needsGesture、granted 目前無測試）與 D1 失敗後 D2–D4 的 skip。
 - Task 3.5 或 5.x：test/e2e/output-dir.e2e.mjs:31 的 .replaceAll('export ', '') 改成 .replace(/^export /gm, '')。
 - Task 5.2（引擎，**必修**）：(1) waitWavUrl 不看 abort signal，按停止最壞等 URL_WAIT_MS=4 分鐘（Opus 實測 240 s）；讓 waitWavUrl 接受 signal 並在 sleep/poll 迴圈檢查，或引擎用 Promise.race 對 signal；加測試「不切 mock 也要在 N 秒內 stopped」。(2) 每個 attempt 開頭 emit clip {attempts} 讓 UI 能誠實顯示 Downloading（目前只能 Queued）。(3) fatal 的配額不足把 {remaining, needed} 結構化放進 event，讓 UI 拿掉 QUOTA_RE。(4) 進度條目前以「已嘗試」計，0/3 成功仍近滿：改為雙色（ok 綠、failed 紅）或以成功計。
+- Task 5.2（文案）：(a) naming.mjs:49 的 warning 是唯一繞過 strings 的使用者可見英文句；改回傳結構化 {kind:'prefix-dropped', maxFileChars}，strings 兩語系加 clips.warnPrefixDropped(n)，renderWarnings 吃 kind 並納入 repaintAll；**Node 版 download.mjs 仍要印原文那一行**（Task 0.3 契約），所以 Node 端把 kind 轉回原句。(b) zh_TW：「算圖」×3 → 「生成」；signIn.body「連線狀態」→「在 suno.com 的登入狀態」；clips.pick 去掉「任何東西」與「 — 」；output.failed「開不了」→「無法開啟」；quotaShort 後半句改「本期額度已經用完」；resume.line 改「已完成 N/M」。(c) test/e2e/resume.e2e.mjs 首個 waitForSelector timeout 提到 120000（冷啟動 61.8 s 超時）。(d) 可選：workspace list 加 role=listbox/option + aria-selected。
 - Task 5.2（引擎失敗語意）：engine.mjs 的 emit/note 同步呼叫 onChange；若 app 端 onChange 拋例外且發生在 download() 的 try 內，會被當成傳輸失敗並刪掉剛驗證完的檔。修法：引擎把 onChange 包 try/catch（記 log 事件），或明訂 onChange 不得拋。另：`version` deps 未使用（清掉或用於 job.client）；`transferTimeoutMs` 補進 JSDoc；`waitTimeoutMin` 0 會回落 20（UI 最小值設 1）。
 - Task 4.2：fetchWav 用真 fetch 時 abort 一定會 error body，但契約要寫明「abort 必須 error body」（引擎沒把 signal 傳給 pipeTo）。
 - 測試強化（可併入 5.2）：案例 8 斷言 billingReads === 4 以釘住 TRIPWIRE_AFTER 的成員資格（目前改成每檔都查不會紅）。
