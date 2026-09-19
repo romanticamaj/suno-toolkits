@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T09:33:41.453Z
+更新：2026-09-19T09:43:00.160Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -10,8 +10,8 @@
 | 1.1 | done | 1 | afa46c0 | opus ✓ / sonnet ✓ | Playwright headless 載入零錯誤；sw.js 改用 runtime.getContexts（見已回填） |
 | 1.2 | done | 1 | 7a111b6 | opus ✓ / sonnet ✓ | zip 19 entries、解壓 headless 可載入 |
 | 1.3 | done | 1 | 995c138 | opus ✓ / sonnet ✓ | E2E 3 案例 3 s；V-E2E-1 留 2.1 |
-| 2.1 | in-progress | 1 | | | |
-| 2.2 | todo | | | | |
+| 2.1 | done | 1 | 9554de2 | opus ✓ / sonnet ✓ | V-E2E-1 = 是；tabs.query({url}) 靠 host permission 可用 |
+| 2.2 | in-progress | 1 | | | |
 | 2.3 | todo | | | | |
 | 3.1 | todo | | | | |
 | 3.2 | todo | | | | |
@@ -48,6 +48,9 @@
 - §3.2 CSP：
 - §3.3 FSA 持久權限提示：
 - Task 1.1 sw.js（2026-09-19，實作者與 Opus 驗收各自實測）：無 tabs 權限時 chrome.tabs.query({url}) 對自家 chrome-extension:// 分頁回 0 筆，tabs.query({}) 回的 Tab 物件被剝掉 url；計畫 Task 1.1 的兩種寫法都會每次開新分頁。改用 chrome.runtime.getContexts({contextTypes:['TAB']})（Chrome 116+，免權限）+ tabs.update + windows.update。計畫 Task 1.1 段落待站長點頭後更新。
+- V-E2E-1（2026-09-19，實作者與 Opus 驗收各自實測）：Playwright context.route 攔得到 ISOLATED world content script 的 fetch。§3.2 後備（fetch 移到 cs-main）備而不用。
+- tabId 取得（2026-09-19）：只有 storage 權限時，chrome.tabs.query({url:'https://suno.com/*'}) 靠 host_permissions 即可回傳含 id 的 Tab；SunoClient 直接用它。
+- §3.2 真實 suno.com CSP connect-src 是否放行 ISOLATED world fetch：mock 頁面無 CSP，仍待 Task 2.3 Doctor live（L-1）。
 - D7 WAV host：
 
 ## 帶入後續 task 的約束
@@ -59,6 +62,8 @@
 - Task 1.3（E2E harness）：Playwright 載入 unpacked extension 必須 channel:'chromium' + ignoreDefaultArgs:['--disable-extensions']；品牌 Chrome 151 與 headless shell 都拒絕 --load-extension。headless:true 可用。
 - Task 6.3（打包）：build-extension.mjs 的 assertZipShape 應加「check() 走訪到的檔案集合 == zip entries」雙向比對（目前只斷言不該有什麼）；--root 缺值要給清楚錯誤；zip entry 名解碼應看 general-purpose bit 11；Windows 分支 -Command 字串內插對含單引號路徑不安全（改用 '' 跳脫或 -EncodedCommand）。
 - mock-suno.mjs 未涵蓋 legacy 端點（POST /api/gen/{id}/convert_wav/、GET /api/gen/{id}/wav_file/），落到 404 而 interpretLegacyPoll 把 404 當 wait；若後續 E2E 要走 legacy 需補。Node 整合測試用 fake-suno.mjs，不受影響。
+- Task 2.2 / 5.1：cs-bridge.js:42-49 的 header 合併用物件展開，若 init.headers 帶不同大小寫的 C18 key（如 Authorization）會變成 "Bearer a, Bearer b"；SunoClient 只傳小寫 key 或不傳 headers；更穩的做法是 new Headers(init.headers) 後逐項 .set() C18 值（一行）。
+- Task 6.2：隱私權政策可直接引用 cs-main.js 頭註解；建議補一句「只讀取當前使用者自己的 session token、只用於代表使用者呼叫 Suno API、不儲存不外傳」。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
