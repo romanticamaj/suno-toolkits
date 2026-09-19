@@ -2,14 +2,64 @@
 
 Everything in this directory is **listing material only**. It is uploaded to the Chrome Web Store
 dashboard by hand; none of it is shipped to a user, and Task 6.3 drops the whole directory out of
-the packaged `.zip`. (Task 6.2 extends this file with the listing copy itself.)
+the packaged `.zip`.
 
-| File | Size | Made by |
-|---|---|---|
-| `promo-440x280.png` | 440×280 | `node scripts/make-icons.mjs --promo` |
-| `screenshots/01-select.png` | 1280×800 | `test/e2e/screenshots.e2e.mjs` |
-| `screenshots/02-progress.png` | 1280×800 | ″ |
-| `screenshots/03-done.png` | 1280×800 | ″ |
+| File | What it is |
+|---|---|
+| `privacy-policy.md` | The published privacy policy. English body, 繁體中文 translation in the lower half of the same file, so one URL serves both. This is the document the dashboard's *Privacy policy URL* field points at, and the one a reviewer reads against the permissions |
+| `listing.en.md` | English store listing: name, short description, detailed description, category. Fields to paste are inside `<!-- name -->` / `<!-- summary -->` / `<!-- description -->` markers |
+| `listing.zh_TW.md` | The same, in 繁體中文, for the zh_TW locale of the listing |
+| `permissions.md` | Everything the review forms ask for: single purpose, one justification per declared permission, the remote-code answer, and a suggested answer to every question on the privacy practices form |
+| `promo-440x280.png` | Small promo tile, 440×280 — `node scripts/make-icons.mjs --promo` |
+| `screenshots/01-select.png` | 1280×800 — `test/e2e/screenshots.e2e.mjs` |
+| `screenshots/02-progress.png` | 1280×800 — ″ |
+| `screenshots/03-done.png` | 1280×800 — ″ |
+
+The four `.md` files are copy, and copy is not pinned by tests the way pixel sizes are. What
+`test/extension-manifest.test.mjs` does check is the handful of statements that would cost a
+rejection or break a §0 promise: that every permission in `manifest.json` has a justification
+section in `permissions.md`, that neither listing implies Suno endorses this or claims downloads
+are without limit, that the policy names the real storage and the real hosts, and that the name and
+short description fit Chrome's silent 45- and 132-character truncation.
+
+## Two things the site owner has to decide before submitting
+
+1. **Is the repository public?** The privacy policy URL
+   (`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`)
+   only resolves if `romanticamaj/suno-toolkits` is public. A reviewer who gets a 404 on that field
+   rejects the submission. If the repo is to stay private, publish the policy somewhere that is
+   reachable without signing in — GitHub Pages from a small public repo is the cheapest option —
+   and put that URL in the listing files and in `permissions.md` instead.
+2. **The developer name and contact.** The dashboard requires a published developer name and, for a
+   verified publisher, an email address. Neither is written into these files: the policy points at
+   GitHub issues on purpose, so that no personal email ends up in a document that is public
+   forever. Decide what the dashboard shows.
+
+## Submitting
+
+The developer account costs a one-time registration fee, paid by the site owner. Once that exists:
+
+1. **Package.** `npm run build:ext` (Task 6.3) produces the `.zip`. It refuses to build if any of
+   the shipped-code promises is broken, so a clean build is also the last review check.
+2. **New item → upload the `.zip`.** Draft it first; nothing is submitted until the last step.
+3. **Store listing.** Paste from `listing.en.md` into the default (English) listing: name, short
+   description, detailed description, category *Productivity*. Then add the 繁體中文 locale and
+   paste `listing.zh_TW.md` into it. Paste only what is inside the markers — the surrounding
+   headings in those files are notes to you, not copy.
+4. **Graphics.** Upload the three screenshots (1280×800) and `promo-440x280.png`. Chrome also
+   offers a 1400×560 marquee tile; it is optional and there is none here.
+5. **Privacy practices.** Paste the single-purpose sentence and the per-permission justifications
+   from `permissions.md`, answer *No* to remote code, and fill the data-usage questions with the
+   table in the same file. Tick the three certifications.
+6. **Privacy policy URL.** The URL above, once decision 1 is settled.
+7. **Submit for review, then wait.** Allow a week. A first submission from a new developer account
+   is slower than an update, and a permission that looks unusual buys a round of questions —
+   `permissions.md` ends with short answers to the three most likely ones.
+
+Before submitting, clear the one open verification in `permissions.md`: run a real download and
+read the Doctor panel's `wav-host` probe, which reports the host that actually served the bytes. If
+it is not `suno-data-uploads.s3.amazonaws.com`, the manifest's `host_permissions` and that file
+both need the real host added before a reviewer — or a user — hits the failure.
 
 ## The promo tile and the icons
 

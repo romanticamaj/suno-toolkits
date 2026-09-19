@@ -1,0 +1,118 @@
+# Chrome Web Store review answers
+
+Paste-ready text for the dashboard. Every field the reviewer sees is below, in the order the
+form asks for it. Keep it in sync with `extension/manifest.json` — the test suite
+(`test/extension-manifest.test.mjs`) fails if a declared permission has no section here.
+
+---
+
+## Single purpose
+
+> Download the user's own Suno songs as WAV files with metadata into a folder they choose.
+
+---
+
+## Permission justifications
+
+### `storage`
+
+The extension stores three things in `chrome.storage.local`, all of them local to the user's
+machine and none of them personal data:
+
+1. **Download progress.** A WAV export can run for an hour over dozens of songs. The state of the
+   run is saved after each file so that a closed tab, a reload or a crash can resume where it
+   stopped instead of re-downloading everything.
+2. **A single-run lock.** One row records which tab currently owns the export, so two tabs cannot
+   run the same job at once and write over each other's files.
+3. **Interface preferences.** Language (English / 繁體中文), light or dark theme, and the
+   timestamp of the user's acknowledgement of the first-run explanation, so it is not shown again.
+
+No token, no credential and no song content is ever placed in storage.
+
+### `https://suno.com/*`
+
+Two content scripts are injected into suno.com, and they are the only way the extension reaches
+Suno:
+
+- One asks the page's own Clerk client for the user's existing session token
+  (`window.Clerk.session.getToken()`). The token is fetched fresh for every request, kept in memory
+  for that request only, and never stored or logged.
+- The other issues the API calls to `studio-api-prod.suno.com` from within that page, so they carry
+  the same origin, referer and headers as Suno's own web app. Because the requests originate in a
+  suno.com frame, the extension needs **no host permission for `studio-api-prod.suno.com` at all**.
+
+The calls made are: list the user's workspaces and songs, start the WAV render for the songs the
+user selected, fetch the download link for each finished WAV, and read the account's plan and
+remaining download allowance so a batch larger than the allowance can be refused.
+
+The extension also uses this host to find an open suno.com tab, or open one, because a content
+script needs a page to run in.
+
+### `https://suno-data-uploads.s3.amazonaws.com/*`
+
+The bucket Suno serves finished WAV files from. When a render completes, Suno's API returns a
+time-limited signed URL on this host; the extension fetches that exact URL and streams the bytes
+into the folder the user picked. The URL is always read out of Suno's response — never constructed
+from a song id or a bucket path — and is never stored.
+
+> **To verify before submission (D7).** Both download routes observed so far resolve to this host
+> (`.../studio/uploads/<clip id>.wav`, measured 2026-09-06, see
+> `docs/2026-09-suno-download-limits.md`). The legacy route's `wav_file_url` has not been re-checked
+> since. The extension's Doctor panel reports the host that actually served the bytes (probe
+> `wav-host`): run one real download, read that probe, and if it names a different host, add it to
+> `host_permissions` and give it its own section here before submitting.
+
+---
+
+## Remote code
+
+**No.** The extension executes no remote code. It loads no script, stylesheet, font, frame or
+WebAssembly module from outside its own package; there is no `eval`, no dynamic script injection
+and no CDN. A test in the repository (`extension sources contain no absolute URLs`) fails if any
+shipped source file so much as names an external URL, and the packaging script re-runs the same
+check before a `.zip` is produced.
+
+---
+
+## Privacy practices form — suggested answers
+
+**Are you collecting any of the following user data?**
+
+| Category | Answer | If asked why |
+|---|---|---|
+| Personally identifiable information | **No** | Never read, never stored, never transmitted. |
+| Health information | **No** | — |
+| Financial and payment information | **No** | The extension reads the account's remaining download allowance from Suno's own API in order to display it and to refuse an oversized batch. It is read in memory for that check, is not stored, and is not transmitted anywhere. No payment details are accessed. |
+| Authentication information | **No** | The extension uses the session the user is *already* signed in with on suno.com. A session token is requested from the page for each API call and held in memory for the duration of that call only. It is never stored, never logged, and never sent anywhere but Suno's own API. |
+| Personal communications | **No** | — |
+| Location | **No** | — |
+| Web history | **No** | — |
+| User activity | **No** | No analytics, no telemetry, no crash reporting. |
+| Website content | **No** | Song titles and metadata are fetched from Suno's API and written into the user's chosen folder at the user's request. They are neither collected nor transmitted to the developer or any third party. |
+
+**Certifications** — all three can be checked:
+
+- I do not sell or transfer user data to third parties, outside of the approved use cases. ✔
+- I do not use or transfer user data for purposes that are unrelated to my item's single purpose. ✔
+- I do not use or transfer user data to determine creditworthiness or for lending purposes. ✔
+
+**Privacy policy URL**
+
+`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`
+
+This URL only works once the repository is public. See `README.md` in this directory.
+
+---
+
+## What a reviewer is most likely to ask about
+
+Short answers, in case the review comes back with a question:
+
+- **Why does it need the user's session token?** Because it acts as the signed-in user against
+  Suno's own API, exactly as Suno's own web page does. There is no other way to list the user's own
+  songs or obtain their download links.
+- **Does it circumvent anything?** No. It calls Suno's documented endpoints with the user's own
+  credentials, and it has no "force" or "bypass" option of any kind. It reads the account's
+  download allowance and refuses to start a batch larger than what remains.
+- **Does the data leave the machine?** No. Requests go to Suno and nowhere else; the files land in
+  a folder the user selected through Chrome's own folder picker.

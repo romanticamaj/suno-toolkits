@@ -203,3 +203,86 @@ test('store: every listing screenshot is 1280x800, and at least one exists', () 
 test('store: the small promo tile is exactly 440x280', () => {
   assert.deepEqual(pngSize('extension/store/promo-440x280.png'), { w: 440, h: 280 });
 });
+
+// U-29, second half. The five files below are the text a Chrome Web Store reviewer reads and the
+// text the user is shown before installing. They are copy, so nothing here judges their prose —
+// what it pins is the handful of statements that are load-bearing for review and for §0:
+// every declared permission is justified somewhere, the listing does not imply Suno endorses
+// this, the policy names the actual storage and the actual hosts, and the two length limits
+// Chrome silently truncates at are respected.
+const STORE_DOCS = ['privacy-policy.md', 'listing.en.md', 'listing.zh_TW.md', 'permissions.md', 'README.md'];
+
+const storeDoc = (name) => fs.readFileSync(path.join('extension/store', name), 'utf8');
+
+test('store: the five listing documents exist and are not placeholders', () => {
+  for (const n of STORE_DOCS) {
+    const p = path.join('extension/store', n);
+    assert.ok(fs.existsSync(p), `${p} is missing`);
+    assert.ok(fs.statSync(p).size > 400, `${p} is too short to be real copy`);
+  }
+});
+
+// §0 principle: no implication of an official relationship, in either language. The English
+// disclaimer is the exact phrase the Web Store's own branding guidance asks for; the zh_TW one is
+// checked loosely because there are two natural ways to say it.
+test('store: neither listing implies Suno endorses this', () => {
+  assert.match(storeDoc('listing.en.md'), /Not affiliated with, endorsed by, or sponsored by Suno, Inc\./);
+  assert.ok(/非官方|無關聯/.test(storeDoc('listing.zh_TW.md')), 'zh_TW listing states no affiliation');
+});
+
+// Neither listing may promise what the code cannot deliver: WAV export needs a paid Suno plan,
+// and the Studio route's uncounted behaviour is a measurement (docs/2026-09-suno-download-limits.md
+// §6), never a guarantee. "Unlimited" in a listing is exactly the word a reviewer — and a
+// disappointed user — reads as a promise.
+test('store: no listing claims unlimited downloads', () => {
+  for (const n of ['listing.en.md', 'listing.zh_TW.md']) {
+    assert.ok(!/\bunlimited\b/i.test(storeDoc(n)), `${n} must not claim "unlimited"`);
+    assert.ok(!/無限制|不限次數/.test(storeDoc(n)), `${n} must not claim 無限制`);
+  }
+});
+
+// Read back out of the manifest rather than listed here: a permission added later must make this
+// test fail until somebody has written the sentence a reviewer will ask for.
+test('store: permissions.md justifies every permission the manifest declares', () => {
+  const m = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8'));
+  const doc = storeDoc('permissions.md');
+  for (const p of [...m.permissions, ...m.host_permissions]) {
+    assert.ok(doc.includes('## `' + p + '`'), `permissions.md has no "## \`${p}\`" section`);
+  }
+});
+
+// The privacy policy is the one document that is legally binding on the site owner, so it has to
+// name the real mechanisms — not "your browser's storage" but the two stores that actually hold
+// something, and not "Suno" but the two hosts bytes actually travel to.
+test('store: the privacy policy names the real storage, the real hosts, and the disclaimer', () => {
+  const doc = storeDoc('privacy-policy.md');
+  for (const needle of [
+    'chrome.storage.local',
+    'IndexedDB',
+    'studio-api-prod.suno.com',
+    'suno-data-uploads.s3.amazonaws.com',
+    'Not affiliated',
+  ]) {
+    assert.ok(doc.includes(needle), `privacy-policy.md does not mention ${needle}`);
+  }
+});
+
+/** The listing fields Chrome length-limits, pulled out of HTML comment markers so a test can see them. */
+function listingField(file, field) {
+  // String.raw so the backslashes survive into the pattern, and \r? so a CRLF checkout still matches.
+  const m = storeDoc(file).match(new RegExp(String.raw`<!-- ${field} -->\r?\n([\s\S]*?)\r?\n<!-- /${field} -->`));
+  assert.ok(m, `${file} has no <!-- ${field} --> block`);
+  return m[1].trim();
+}
+
+// Chrome truncates both of these without warning — the name at 45 characters and the short
+// description at 132 — and what a user sees in search results is whatever survived.
+test('store: listing name and short description fit the Web Store limits, in both languages', () => {
+  for (const f of ['listing.en.md', 'listing.zh_TW.md']) {
+    const name = listingField(f, 'name');
+    const summary = listingField(f, 'summary');
+    assert.ok(name.length <= 45, `${f} name is ${name.length} chars`);
+    assert.ok(summary.length > 0 && summary.length <= 132, `${f} summary is ${summary.length} chars`);
+  }
+  assert.equal(listingField('listing.en.md', 'name'), 'WAV Exporter for Suno');
+});
