@@ -33,6 +33,10 @@ const PENDING = 'pending';
 export function newJob({ workspace, outDirName, options = {}, version = '0.0.0', now = 0, id } = {}) {
   return {
     v: JOB_VERSION,
+    // Core files avoid non-deterministic sources, and this is the one exception: the random suffix
+    // is a *fallback* used only when the caller passes no `id`. The engine and the tests always
+    // pass one, so nothing that has to be reproducible depends on it. It is kept so that newJob
+    // still works on its own where no crypto-grade id generator is available.
     jobId: id || `${now}-${Math.random().toString(36).slice(2, 10)}`,
     createdAt: now,
     updatedAt: now,

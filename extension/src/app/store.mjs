@@ -49,16 +49,34 @@ export async function clearJob(browser) {
  * Take the single-job lock for `jobId`. True when it is ours (or was free, or had gone stale).
  * Re-acquiring our own lock refreshes the stamp, which is what a reloaded app page resuming its
  * own job does.
+ *
+ * Known limitation — storage.local has no compare-and-swap. get and set are two separate async
+ * calls, so two tabs can both read "free / stale" inside the same window and both write. The TTL
+ * above solves *abandoned* locks, not *simultaneous* ones. What this function can do is read the
+ * row back after writing it and only claim the lock when the row still names us: of two tabs
+ * racing, the later write wins and the earlier writer sees itself overwritten and stands down.
+ * That shrinks the window to the gap between our own set and get rather than closing it — the
+ * residual case is two tabs pressing Start within a few milliseconds of each other. Two things
+ * keep that harmless: the UI (task 4.2) disables Start in a tab that is not the holder, and two
+ * engines on the same workspace only waste bandwidth, because C7 makes every download idempotent —
+ * no file is corrupted.
  */
 export async function acquireActive(browser, jobId, now = Date.now()) {
   const got = await browser.storage.local.get(ACTIVE_KEY);
   const cur = got?.[ACTIVE_KEY];
   if (cur && cur.jobId !== jobId && now - (cur.at ?? 0) < ACTIVE_TTL_MS) return false;
   await browser.storage.local.set({ [ACTIVE_KEY]: { jobId, at: now } });
-  return true;
+  // Read back: the only way to notice that somebody else's set landed after ours.
+  const after = await browser.storage.local.get(ACTIVE_KEY);
+  return after?.[ACTIVE_KEY]?.jobId === jobId;
 }
 
-/** Refresh our stamp; never stamp over a lock somebody else holds. Called as each clip finishes. */
+/**
+ * Refresh our stamp; never stamp over a lock somebody else holds. Called as each clip finishes.
+ * Same non-atomicity as acquireActive (see its note): this check-then-act cannot be made atomic on
+ * storage.local, and it is the *acquire* path that has to detect a lost race. Here the semantics
+ * stay deliberately simple — a row that is not ours means we no longer hold the lock, so `false`.
+ */
 export async function heartbeat(browser, jobId, now = Date.now()) {
   const got = await browser.storage.local.get(ACTIVE_KEY);
   const cur = got?.[ACTIVE_KEY];

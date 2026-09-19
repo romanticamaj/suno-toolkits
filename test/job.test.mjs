@@ -63,8 +63,10 @@ function deepFreeze(v) {
 /** A Map-backed chrome.storage.local — get/set/remove only, which is all store.mjs uses. */
 function fakeChrome(initial = {}) {
   const store = new Map(Object.entries(initial));
-  return {
+  const api = {
     _store: store,
+    /** Set to a function to have it run once, inside the next set(), after the value lands. */
+    _afterSet: null,
     storage: {
       local: {
         async get(keys) {
@@ -75,6 +77,10 @@ function fakeChrome(initial = {}) {
         },
         async set(obj) {
           for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          // Hook point for the lost-race test: lets another tab's write land between our set and
+          // the read-back, which is exactly the interleaving storage.local permits.
+          const hook = api._afterSet;
+          if (hook) { api._afterSet = null; await hook(store); }
         },
         async remove(keys) {
           for (const k of (typeof keys === 'string' ? [keys] : keys)) store.delete(k);
@@ -82,6 +88,7 @@ function fakeChrome(initial = {}) {
       },
     },
   };
+  return api;
 }
 
 // ────────────────────────────────────────────── U-0 job.mjs belongs to the pure layer
@@ -409,6 +416,15 @@ test('heartbeat: keeps the holder alive across a long run and refuses to stamp o
   assert.equal(await acquireActive(chrome, 'B', T0 + 61_000), false);
   assert.equal(await heartbeat(chrome, 'B', T0 + 62_000), false);
   assert.equal(chrome._store.get('activeJob').jobId, 'A');
+});
+
+test('acquireActive: a writer whose row is overwritten before the read-back stands down — storage.local has no compare-and-swap, so reading back is the only way to notice a lost race', async () => {
+  const chrome = fakeChrome();
+  // A finds the lock free and writes itself in. Between that set and A's read-back, B's own set
+  // lands — the interleaving two tabs can really produce, since get/set are not one atomic step.
+  chrome._afterSet = (store) => { store.set('activeJob', { jobId: 'B', at: T0 }); };
+  assert.equal(await acquireActive(chrome, 'A', T0), false, 'A must not believe it holds a lock that now names B');
+  assert.deepEqual(chrome._store.get('activeJob'), { jobId: 'B', at: T0 }, 'the later writer keeps the lock');
 });
 
 test('releaseActive: hands the lock back immediately, so a finished job does not make the next one wait out the TTL', async () => {
