@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T10:21:57.956Z
+更新：2026-09-19T10:33:03.061Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -14,8 +14,8 @@
 | 2.2 | done | 1 | b347f72 | opus ✓ / sonnet ✓ | 真實 bridge 整合 A/B/C 三情境通過；只重連不重送 in-flight |
 | 2.3 | done | 1 | 6dafcf8 | opus ✓ / sonnet ✓ | live-pending: L-1 真機 Doctor；D1 失敗的 skip 邏輯無測試覆蓋（非阻斷） |
 | 3.1 | done | 2 | c06827c, d157ce6 | opus ✓ / sonnet ✓ | 第 2 輪：acquireActive 回讀確認 + 承認 storage.local 無 CAS；schema 無 force/legacy |
-| 3.2 | in-progress | 1 | | | |
-| 3.3 | todo | | | | |
+| 3.2 | done | 1 | 85e36bc | opus ✓ / sonnet ✓ | OPFS 30 MB 寫入 87 ms；FSA 實機留 5.3 |
+| 3.3 | in-progress | 1 | | | |
 | 3.4 | todo | | | | |
 | 3.5 | todo | | | | |
 | 4.1 | todo | | | | |
@@ -76,6 +76,9 @@
 - SunoClient ping 最壞牆鐘約 40 s（500 ms timeout + 500 ms sleep × 40），非字面 20 s；UI 顯示「連線中」即可，不算缺陷。
 - Task 5.1 或任何再碰 suno-client.mjs 的 task：#ping 把 bridge 回的 version 保留下來讓 Doctor D1 顯示 bridge 真實版本（現在取 manifest，偵測不到舊 content script）。
 - Task 4.2：UI 在執行中鎖住第二個分頁的開始鈕，是 acquireActive 殘餘競態的兜底（store.mjs 註解引用）。
+- Task 3.4（引擎）：HandleOutputDir.writeStream() 一呼叫就建立 0-byte entry，abort 不會刪；引擎在每次下載失敗與 AbortSignal 中止時都要對進行中的檔 out.remove()，resume 時 {size:0} 會被 verifyWav 的 too small 判失敗而重下載（C7 仍成立）。output-dir.mjs:107-109 註解「leaves … or nothing」對新檔名不實，順手改字。
+- Task 5.1（或任何再碰 doctor.mjs 的 task）：新增 test/doctor.test.mjs 用注入的假 chrome/client/outputDir 釘住 D5 五種 detail（needsGesture、granted 目前無測試）與 D1 失敗後 D2–D4 的 skip。
+- Task 3.5 或 5.x：test/e2e/output-dir.e2e.mjs:31 的 .replaceAll('export ', '') 改成 .replace(/^export /gm, '')。
 - Task 4.1：零勾選時 disable 開始鈕，不得把 [] 傳進 applyOnly。
 
 ## 阻塞紀錄
