@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { sanitize, fmtDur, planFiles } from '../extension/src/core/naming.mjs';
 import { applyOnly, matchWorkspace } from '../extension/src/core/select.mjs';
 import { collectPages } from '../extension/src/core/paging.mjs';
+import { DOWNLOAD_POOL } from '../extension/src/core/constants.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CORE_DIR = path.join(HERE, '..', 'extension', 'src', 'core');
@@ -40,6 +41,19 @@ test('core: no file touches node:, chrome., window, document or fetch( — Chrom
     const hit = src.match(banned);
     assert.equal(hit, null, `${f} references "${hit && hit[0]}" — core must stay environment-neutral`);
   }
+});
+
+// ───────────────────────────────────────── U-0b the two pools are NOT the same number
+
+test('constants: DOWNLOAD_POOL is 6 for the extension while download.mjs keeps 8 — different on purpose', () => {
+  // Plan §3.6: the extension transfers 6 in flight because it shares the connection pool with the
+  // session the user is browsing in and writes through a main-thread stream; the Node runner owns
+  // its process and stays at 8. If Task 0.3 "tidies up" by pointing download.mjs at this constant,
+  // the CLI silently gets 25% less transfer concurrency and no test would otherwise notice.
+  assert.equal(DOWNLOAD_POOL, 6);
+  const cli = fs.readFileSync(path.join(HERE, '..', 'skills', 'suno-download', 'scripts', 'download.mjs'), 'utf8');
+  assert.ok(cli.includes('8 in flight'), 'download.mjs no longer says "8 in flight" — did its pool change?');
+  assert.ok(!cli.includes('DOWNLOAD_POOL'), 'download.mjs now imports DOWNLOAD_POOL (6); it must keep its own 8');
 });
 
 // ─────────────────────────────────────────────────────────────────── sanitize
@@ -129,6 +143,8 @@ test('applyOnly: the id side is compared to the LOWER-CASED selector, so an uppe
 });
 
 test('applyOnly: an empty selector list also returns the same array, not an empty one', () => {
+  // A deliberate divergence from download.mjs, which yields NOTHING for `[]`. The JSDoc on
+  // applyOnly spells out why it is kept and who must guard "at least one selected" instead.
   const clips = [clip('abc', 'Night Air', '1')];
   assert.equal(applyOnly(clips, []), clips);
 });
