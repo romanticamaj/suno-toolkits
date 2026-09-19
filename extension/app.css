@@ -1,80 +1,485 @@
-/* Placeholder shell only — the real design lands in Task 4. Keep this minimal. */
+/*
+ * WAV Exporter for Suno — see DESIGN.md for the direction this implements.
+ *
+ * The screen is a take sheet clipped to a tape box: one ruled list per region, hairlines instead
+ * of cards, and exactly one accent (chinagraph yellow) which belongs to the person's own marks —
+ * selection, ticks, focus. The machine's verdicts get level-meter colours and nothing else does.
+ *
+ * Constraints baked in here, not optional: zero external resources (system font stacks only, no
+ * @font-face, no image file, icons are glyphs), dark as the default theme with a light answer via
+ * prefers-color-scheme, nothing below 14px, every transition ≤ 160 ms, and all of it off under
+ * prefers-reduced-motion. 1280×720 is the recording format, so row height and type size are set
+ * to stay readable at that size rather than to fit more rows.
+ */
+
 :root {
-  --bg: #ffffff;
-  --fg: #16181d;
-  --muted: #5c6370;
-  color-scheme: light dark;
+  color-scheme: dark light;
+
+  --bg: #0f1620;
+  --panel: #161f2b;
+  --panel-2: #1b2635;
+  --rule: #2a3646;
+  --fg: #e6edf6;
+  --muted: #93a3b8;
+  --accent: #f2c14e;
+  --accent-ink: #1a1405;
+  --ok: #67c79a;
+  --work: #54aedb;
+  --bad: #e4636f;
+
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Mono", ui-monospace, "SF Mono", Consolas, monospace;
+
+  --row: 40px;
+  --gap: 20px;
+  --ease: 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-@media (prefers-color-scheme: dark) {
+@media (prefers-color-scheme: light) {
   :root {
-    --bg: #16181d;
-    --fg: #f2f3f5;
-    --muted: #9aa1ad;
+    --bg: #f3f6fa;
+    --panel: #ffffff;
+    --panel-2: #edf1f7;
+    --rule: #d3dce7;
+    --fg: #15202c;
+    --muted: #5a6b7e;
+    --accent: #8a5f06;
+    --accent-ink: #fffaf0;
+    --ok: #1f7a52;
+    --work: #1b6d8c;
+    --bad: #b32433;
   }
 }
+
+* { box-sizing: border-box; }
+
+/* `hidden` is how ui.mjs switches whole regions on and off, and the UA's default rule for it is
+   only `display: none` at the lowest specificity — so any `display` set below (the grid, the
+   flex rows) silently wins and a "hidden" panel stays on screen. That failure looks exactly like
+   a broken state machine, so the attribute is made absolute here instead. */
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  line-height: 1.5;
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
 }
 
-#app {
-  max-width: 44rem;
-  margin: 0 auto;
-  padding: 2rem 1rem;
+h1, h2 { font-weight: 600; margin: 0; }
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 6px 14px;
+  cursor: pointer;
+  transition: background var(--ease), border-color var(--ease);
 }
 
-h1 {
-  font-size: 1.5rem;
-  margin: 0 0 0.25rem;
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { color: var(--muted); cursor: not-allowed; }
+
+input[type="text"], input[type="search"] {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 7px 11px;
+  width: 100%;
+  transition: border-color var(--ease);
 }
+
+input::placeholder { color: var(--muted); }
+input:focus { border-color: var(--accent); }
+
+/* One focus treatment for the whole page, and it is the accent: the ring is the person's mark,
+   same as the tick and the selection stroke. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ─────────────────────────────────────────────────────────── the status line
+   The first thing on screen is what this will cost and whether the session is live — not a
+   masthead. The allowance meter is the one piece of non-interactive motion on the page. */
+
+#bar {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 28px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+#bar h1 { font-size: 22px; letter-spacing: -0.01em; }
 
 #version {
   margin: 0;
   color: var(--muted);
+  font-family: var(--mono);
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
-/* Doctor panel. Minimal on purpose — Task 4 does the real design; this only has to stay readable
-   when a detail cell holds a long error body. */
-#doctor {
-  margin-top: 1.5rem;
+#status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
 }
 
-#doctor h2 {
-  font-size: 1.1rem;
-  margin: 0 0 0.5rem;
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
 }
 
-#doctor-results {
-  border-collapse: collapse;
-  margin-top: 0.75rem;
-  width: 100%;
+.pill .k { color: var(--muted); }
+.pill .v { font-variant-numeric: tabular-nums; }
+.pill .glyph { font-size: 15px; }
+#session.ok .glyph { color: var(--ok); }
+#session.bad .glyph { color: var(--bad); }
+#session.bad .text { color: var(--muted); }
+
+/* A reel counter, not a progress bar: it reports a month's spend, so it never animates twice. */
+.meter {
+  width: 92px;
+  height: 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  overflow: hidden;
+  /* The empty track has to be visible on its own: three downloads out of sixty is a 4px nub, and
+     without a track behind it the meter reads as a stray dot rather than as "barely spent". */
+  background: var(--panel-2);
 }
 
-#doctor-results td {
-  padding: 0.25rem 0.5rem 0.25rem 0;
-  vertical-align: top;
+.meter-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--work);
+  transition: width 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-#doctor-results td:first-child {
+/* ─────────────────────────────────────────────────────────── layout */
+
+#app {
+  padding: 24px 28px 40px;
+  max-width: 1360px;
+}
+
+#browser {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-areas: "ws clips" "run run";
+  gap: var(--gap);
+  align-items: start;
+}
+
+#ws-panel { grid-area: ws; }
+#clips-panel { grid-area: clips; min-width: 0; }
+#run { grid-area: run; }
+
+#ws-panel, #clips-panel {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 16px 18px;
+}
+
+#ws-title, #clips-title { font-size: 16px; }
+
+.note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* ─────────────────────────────────────────────────────────── workspaces
+   Tape boxes on a shelf. The selected one is marked with a stroke down its spine rather than a
+   filled block: a fill would compete with the ticks in the table, and the accent is spent once. */
+
+#ws-search { margin: 12px 0 14px; }
+
+#workspaces {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#workspaces li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: baseline;
+  padding: 9px 10px 9px 12px;
+  border-left: 3px solid transparent;
+  border-top: 1px solid var(--rule);
+  cursor: pointer;
+  transition: background var(--ease), border-left-color var(--ease);
+}
+
+#workspaces li:first-child { border-top: 0; }
+#workspaces li:hover { background: var(--panel-2); }
+
+#workspaces li.selected {
+  border-left-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.ws-name {
+  grid-column: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Only ever rendered for a name that repeats, so it carries information and earns the mono face. */
+.ws-id {
+  grid-column: 2;
+  grid-row: 1;
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--accent);
+}
+
+.ws-meta, .ws-when {
+  grid-row: 2;
+  font-size: 14px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  width: 2.5rem;
 }
 
-#doctor-results .status {
-  width: 1.5rem;
+.ws-meta { grid-column: 1; }
+.ws-when { grid-column: 2; text-align: right; }
+
+/* ─────────────────────────────────────────────────────────── the take sheet */
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 
-#doctor-results .detail {
+.panel-head .note { margin: 0; }
+.panel-head .picks { margin-left: auto; display: flex; gap: 8px; }
+.panel-head .picks button { padding: 4px 11px; font-size: 14px; }
+
+.only-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 4px;
+}
+
+.only-row label {
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.only-row input { max-width: 340px; }
+
+#warnings {
+  margin: 12px 0 0;
+  padding: 10px 14px 10px 32px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel-2);
+  border-radius: 0 5px 5px 0;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+#clips {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 14px;
+}
+
+#clips th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 0 10px 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+#clips td {
+  padding: 0 10px 0 0;
+  height: var(--row);
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+  transition: opacity var(--ease);
+}
+
+#clips tr:last-child td { border-bottom: 0; }
+
+#clips .pick { width: 34px; }
+#clips .status { width: 148px; }
+#clips .dur { width: 72px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+#clips .title { font-weight: 500; }
+
+#clips .file {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  transition: color var(--ease);
+}
+
+#clip-rows tr.picked .file { color: var(--fg); }
+
+/* Still rendering: visibly not a candidate, but never hidden — a take the user cannot see reads
+   as a take that was lost. */
+#clip-rows tr.pending td { opacity: 0.55; }
+
+#clip-rows input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.status-text { font-size: 14px; color: var(--muted); }
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 9px;
+  vertical-align: 1px;
+}
+
+.dot.ok { background: var(--ok); }
+.dot.work { background: var(--work); }
+.dot.bad { background: var(--bad); }
+
+/* ─────────────────────────────────────────────────────────── run strip */
+
+#run {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+#outdir {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#outdir .k { color: var(--muted); font-size: 14px; }
+#outdir .v { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+#outdir button { padding: 5px 12px; font-size: 14px; }
+
+#start {
+  margin-left: auto;
+  padding: 9px 22px;
+  font-weight: 600;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+#start:disabled {
+  background: transparent;
+  border-color: var(--rule);
+  color: var(--muted);
+}
+
+/* ─────────────────────────────────────────────────────────── signed out
+   One instruction, one button. No table waiting behind it for data that is not coming. */
+
+#signin {
+  max-width: 46ch;
+  padding: 40px 0 16px;
+}
+
+#signin h2 { font-size: 20px; margin-bottom: 10px; }
+#signin .body { margin: 0 0 22px; color: var(--muted); }
+
+#open-suno {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  padding: 9px 20px;
+}
+
+#signin .detail {
+  margin: 22px 0 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 
-#doctor-summary {
+/* ─────────────────────────────────────────────────────────── doctor
+   A diagnostic, so it is folded away and styled quietly — it must stay legible when a detail cell
+   holds a whole error body, and nothing more. */
+
+#doctor {
+  margin-top: 28px;
+  border-top: 1px solid var(--rule);
+  padding-top: 14px;
+}
+
+#doctor summary {
+  cursor: pointer;
+  font-size: 15px;
   color: var(--muted);
+  margin-bottom: 12px;
+}
+
+#doctor summary:hover { color: var(--fg); }
+
+#doctor-results {
+  border-collapse: collapse;
+  margin-top: 12px;
+  width: 100%;
+  font-size: 14px;
+}
+
+#doctor-results td { padding: 4px 10px 4px 0; vertical-align: top; }
+#doctor-results td:first-child { color: var(--muted); font-family: var(--mono); width: 34px; }
+#doctor-results .status { width: 22px; }
+#doctor-results .detail { overflow-wrap: anywhere; }
+#doctor-summary { color: var(--muted); font-size: 14px; }
+
+/* ─────────────────────────────────────────────────────────── narrow */
+
+@media (max-width: 900px) {
+  #browser {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "ws" "clips" "run";
+  }
+  #bar, #app { padding-left: 16px; padding-right: 16px; }
+  #clips .file { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  .meter-fill { transition: none !important; }
 }

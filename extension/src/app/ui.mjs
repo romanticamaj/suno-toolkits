@@ -1,0 +1,557 @@
+/**
+ * The app page's renderer: everything that reads or writes the DOM lives here, and nothing else
+ * does — main.mjs is wiring only.
+ *
+ * DOM ACCESS CONTRACT (Global Constraints, pick-one): `document` is INJECTED through the factory
+ * below. This module never touches a global `document`, `window`, `location` or `chrome`; the
+ * three things it needs from the extension (the manifest version, a way to open suno.com, the
+ * Doctor runner) are handed in as values by main.mjs. That is what keeps main.mjs the single file
+ * with a global dependency, and it is what would let a future test drive this file over a fake
+ * document without a browser.
+ *
+ * Two further rules it keeps, both of them guarded by the E2E and the review checklist:
+ *   - Every visible word comes from the injected `strings` table. No literal prose in this file.
+ *   - Every piece of runtime content goes in through `textContent`. Titles and workspace names
+ *     come off the network, and a renderer that put them in with innerHTML would be an injection
+ *     hole in a page that holds a Clerk session.
+ *
+ * 站長決策 §0 principle 2: there is no control here that can flip the route to legacy or skip the
+ * allowance guard. The route is *displayed*, computed with `legacyFlag: false` as a literal, the
+ * same way engine.mjs computes the one it acts on.
+ */
+import {
+  applyOnly, collectPages, matchWorkspace, planFiles, fmtDur,
+  billingShape, decideWavRoute,
+} from '../core/download-core.mjs';
+
+/** planFiles' ceiling for the extension: it cannot see the output folder's path. See core/naming.mjs. */
+const MAX_FILE_CHARS = 180;
+const WS_MAX_PAGES = 20;
+const CLIP_MAX_PAGES = 60;
+
+/**
+ * Task 4.2 replaces this with the real engine call. Until then Start stays disabled no matter how
+ * many rows are ticked: a button that looks ready and does nothing teaches the user to distrust
+ * the whole screen, and there is no honest way to label it otherwise.
+ */
+const ENGINE_WIRED = false;
+
+const msgOf = (e) => String((e && e.message) || e);
+
+/**
+ * @param {object} deps
+ * @param {Document} deps.document
+ * @param {object} deps.strings                 a locale table from ./strings.mjs
+ * @param {import('./suno-client.mjs').SunoClient} deps.client
+ * @param {string} deps.outMode                 app.html's `?out=`: 'opfs' or 'fsa'
+ * @param {object} deps.outputDir               ./output-dir.mjs (injected so it can be faked)
+ * @param {string} deps.version                 the running build, from the manifest
+ * @param {string[]} deps.probes                doctor.mjs PROBES, in order
+ * @param {(o: {onProbe: Function}) => Promise<{allOk: boolean}>} deps.runDoctor
+ * @returns {{init: () => Promise<void>}}
+ */
+export function createUi({ document, strings: S, client, outMode, outputDir, version, probes, runDoctor }) {
+  const $ = (sel) => document.querySelector(sel);
+  const set = (el, text) => { if (el) el.textContent = text; };
+  const show = (el, on) => { if (el) el.hidden = !on; };
+
+  // ── the whole of the page's state. Task 4.2 hands `out` and the ticked ids to the engine.
+  const state = {
+    workspaces: [],
+    ws: null,
+    clips: [],
+    plan: [],
+    picked: new Set(),
+    out: null,
+    rows: new Map(), // clip id → { tr, cb }
+  };
+
+  // ───────────────────────────────────────────────────────────────── chrome (the static labels)
+
+  function paintLabels() {
+    set($('#app-name'), S.appName);
+    set($('#version'), S.version(version));
+    set($('#route .k'), S.routeLabel);
+    set($('#allowance .k'), S.allowanceLabel);
+    set($('#route .v'), S.unknown);
+    set($('#allowance .v'), S.unknown);
+
+    set($('#signin h2'), S.signIn.title);
+    set($('#signin .body'), S.signIn.body);
+    set($('#open-suno'), S.signIn.open);
+
+    set($('#ws-title'), S.workspaces.title);
+    $('#ws-search').placeholder = S.workspaces.searchHint;
+    $('#ws-search').setAttribute('aria-label', S.workspaces.search);
+
+    set($('#clips-title'), S.clips.title);
+    set($('#sel-all'), S.clips.selectAll);
+    set($('#sel-complete'), S.clips.selectComplete);
+    set($('#only-label'), S.clips.onlyLabel);
+    $('#only').placeholder = S.clips.onlyHint;
+
+    const cols = S.clips.columns;
+    set($('#clips thead .pick'), cols.pick);
+    set($('#clips thead .status'), cols.status);
+    set($('#clips thead .dur'), cols.duration);
+    set($('#clips thead .title'), cols.title);
+    set($('#clips thead .file'), cols.file);
+
+    set($('#outdir .k'), S.output.title);
+    set($('#pick-dir'), S.output.pick);
+    set($('#regrant-dir'), S.output.regrant);
+    set($('#change-dir'), S.output.change);
+    set($('#start'), S.start);
+    $('#start').title = S.startPending;
+
+    set($('#doctor summary'), S.doctor.title);
+    set($('#doctor-run'), S.doctor.run);
+  }
+
+  // ───────────────────────────────────────────────────────────────── the status line
+
+  function paintSession(signedIn) {
+    const pill = $('#session');
+    pill.classList.toggle('ok', signedIn);
+    pill.classList.toggle('bad', !signedIn);
+    set(pill.querySelector('.glyph'), signedIn ? S.glyph.ok : S.glyph.bad);
+    set(pill.querySelector('.text'), signedIn ? S.session.in : S.session.out);
+  }
+
+  /**
+   * Route and allowance, from the same read engine.mjs makes. `billingShape` refuses a drifted or
+   * unreadable response rather than guessing — an unreadable plan shown as "Studio, 0/60" would be
+   * the exact failure core/billing.mjs exists to prevent, so a refusal stays visible as "—".
+   */
+  async function loadBilling() {
+    let bill;
+    try {
+      bill = await client.apiRetry('/api/billing/info/');
+    } catch (e) {
+      set($('#allowance .v'), S.unknown);
+      return note($('#ws-note'), S.billingUnreadable(msgOf(e)));
+    }
+    const shape = billingShape(bill);
+    if (!shape.ok) {
+      set($('#allowance .v'), S.unknown);
+      return note($('#ws-note'), S.billingUnreadable(shape.why));
+    }
+    const route = decideWavRoute({ legacyFlag: false, features: shape.features });
+    set($('#route .v'), S.route[route] || route);
+
+    const used = shape.usage.current_period_downloads_used;
+    const limit = shape.usage.current_period_downloads_limit;
+    set($('#allowance .v'), S.allowance(used, limit));
+    // The one bit of non-interactive motion on the page: the meter fills from empty, once.
+    const fill = $('#allowance .meter-fill');
+    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+    requestAnimationFrame(() => { fill.style.width = `${pct}%`; });
+  }
+
+  const note = (el, text) => {
+    set(el, text || '');
+    show(el, !!text);
+  };
+
+  // ───────────────────────────────────────────────────────────────── workspaces
+
+  async function loadWorkspaces() {
+    note($('#ws-note'), S.workspaces.loading);
+    let all;
+    try {
+      all = await collectPages(
+        (pg) => client.apiRetry(`/api/project/me?page=${pg}&sort=created_at&show_trashed=false`),
+        { itemsOf: (j) => j.projects || [], totalOf: (j) => j.num_total_results, maxPages: WS_MAX_PAGES },
+      );
+    } catch (e) {
+      return note($('#ws-note'), S.workspaces.failed(msgOf(e)));
+    }
+    state.workspaces = all;
+    note($('#ws-note'), all.length ? '' : S.workspaces.empty);
+    renderWorkspaces(all);
+  }
+
+  /**
+   * One row per workspace. The id prefix is added ONLY to names that repeat: core/select.mjs
+   * refuses to resolve two identically-named workspaces, so the eight characters are the only
+   * thing that lets the user tell them apart — and printing an id next to a unique name would be
+   * noise that teaches the user to ignore the one place it means something.
+   */
+  function renderWorkspaces(list) {
+    const counts = new Map();
+    for (const w of state.workspaces) counts.set(w.name, (counts.get(w.name) || 0) + 1);
+
+    const ul = $('#workspaces');
+    ul.replaceChildren();
+    for (const w of list) {
+      const li = document.createElement('li');
+      li.dataset.id = w.id;
+      li.tabIndex = 0;
+      if (state.ws && state.ws.id === w.id) li.classList.add('selected');
+
+      const name = document.createElement('span');
+      name.className = 'ws-name';
+      name.textContent = w.name;
+      li.append(name);
+
+      if ((counts.get(w.name) || 0) > 1) {
+        const id = document.createElement('span');
+        id.className = 'ws-id';
+        id.textContent = String(w.id).slice(0, 8);
+        li.append(id);
+      }
+
+      const meta = document.createElement('span');
+      meta.className = 'ws-meta';
+      meta.textContent = S.workspaces.clipCount(Number(w.clip_count) || 0);
+      li.append(meta);
+
+      const when = document.createElement('span');
+      when.className = 'ws-when';
+      when.textContent = shortDate(w.created_at);
+      li.append(when);
+
+      const pick = () => selectWorkspace(w);
+      li.addEventListener('click', pick);
+      li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      ul.append(li);
+    }
+  }
+
+  /** A date, not a timestamp: which day the workspace was made is the only part anyone scans for. */
+  function shortDate(iso) {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? S.unknown : d.toLocaleDateString();
+  }
+
+  /**
+   * The search box resolves through core/select.mjs, the same tiers the CLI uses. A query that
+   * resolves to exactly one workspace selects it outright — making the user type a name and then
+   * click the single remaining row is a step the data does not require.
+   */
+  function onSearch(q) {
+    const query = q.trim();
+    if (!query) {
+      note($('#ws-note'), state.workspaces.length ? '' : S.workspaces.empty);
+      return renderWorkspaces(state.workspaces);
+    }
+    const res = matchWorkspace(state.workspaces, query);
+    if (res.hit) {
+      note($('#ws-note'), '');
+      renderWorkspaces([res.hit]);
+      if (!state.ws || state.ws.id !== res.hit.id) selectWorkspace(res.hit);
+      else renderWorkspaces([res.hit]);
+      return;
+    }
+    // 'duplicate' and 'ambiguous' both mean "you must narrow this yourself"; 'none' has nothing
+    // to show, and saying so beats an empty list that looks like it is still loading.
+    note($('#ws-note'), res.candidates.length ? '' : S.workspaces.none);
+    renderWorkspaces(res.candidates);
+  }
+
+  async function selectWorkspace(w) {
+    state.ws = w;
+    for (const li of $('#workspaces').querySelectorAll('li')) {
+      li.classList.toggle('selected', li.dataset.id === w.id);
+    }
+    await loadClips(w);
+  }
+
+  // ───────────────────────────────────────────────────────────────── clips
+
+  async function loadClips(w) {
+    state.clips = [];
+    state.plan = [];
+    state.picked = new Set();
+    state.rows.clear();
+    $('#clip-rows').replaceChildren();
+    note($('#clips-note'), S.clips.loading);
+    note($('#warnings'), '');
+    show($('#warnings'), false);
+    syncPicks();
+
+    let clips;
+    try {
+      clips = await collectPages(
+        async (pg) => {
+          const j = await client.apiRetry(`/api/project/${w.id}?page=${pg}`);
+          // A failed page must throw, not end the listing — a short list reads as "that is all of
+          // them" and the user would tick a fraction of the workspace believing it was whole.
+          if (!j || j.__error) {
+            throw new Error(j ? `HTTP ${j.__error}` : S.unknown);
+          }
+          return j;
+        },
+        {
+          itemsOf: (j) => (j.project_clips || []).map((pc) => pc.clip).filter(Boolean),
+          totalOf: (j) => j.clip_count,
+          maxPages: CLIP_MAX_PAGES,
+        },
+      );
+    } catch (e) {
+      return note($('#clips-note'), S.clips.failed(msgOf(e)));
+    }
+    // The user may have clicked another workspace while this was in flight.
+    if (!state.ws || state.ws.id !== w.id) return;
+
+    state.clips = clips;
+    const { plan, warnings } = planFiles(clips, w.name, { maxFileChars: MAX_FILE_CHARS });
+    state.plan = plan;
+    renderWarnings(warnings);
+    note($('#clips-note'), clips.length ? '' : S.clips.empty);
+    renderClips();
+    pickComplete();
+  }
+
+  /** M-10: a title long enough to lose its workspace prefix is a surprise unless it is said out loud. */
+  function renderWarnings(warnings) {
+    const ul = $('#warnings');
+    ul.replaceChildren();
+    for (const w of warnings) {
+      const li = document.createElement('li');
+      li.textContent = w;
+      ul.append(li);
+    }
+    show(ul, warnings.length > 0);
+  }
+
+  /** complete → the meter's green, a hard failure → red, anything else is still working. */
+  const dotClass = (status) => (status === 'complete' ? 'ok' : status === 'error' ? 'bad' : 'work');
+
+  function renderClips() {
+    const tbody = $('#clip-rows');
+    tbody.replaceChildren();
+    state.rows.clear();
+
+    for (const p of state.plan) {
+      const tr = document.createElement('tr');
+      tr.dataset.id = p.id;
+      // Not 'complete' means not a candidate yet. The row is dimmed rather than removed: the user
+      // needs to see that the take exists and is still rendering, or they will think it was lost.
+      if (p.status !== 'complete') tr.classList.add('pending');
+
+      const pick = document.createElement('td');
+      pick.className = 'pick';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.setAttribute('aria-label', p.title);
+      cb.addEventListener('change', () => {
+        if (cb.checked) state.picked.add(p.id);
+        else state.picked.delete(p.id);
+        syncPicks();
+      });
+      pick.append(cb);
+
+      const status = document.createElement('td');
+      status.className = 'status';
+      const dot = document.createElement('span');
+      dot.className = `dot ${dotClass(p.status)}`;
+      const label = document.createElement('span');
+      label.className = 'status-text';
+      label.textContent = S.clips.status[p.status] || S.clips.statusUnknown(p.status);
+      status.append(dot, label);
+
+      const dur = document.createElement('td');
+      dur.className = 'dur';
+      dur.textContent = fmtDur(p.duration).trim();
+
+      const title = document.createElement('td');
+      title.className = 'title';
+      title.textContent = p.title;
+
+      const file = document.createElement('td');
+      file.className = 'file';
+      file.textContent = p.file + S.clips.wavExt;
+
+      tr.append(pick, status, dur, title, file);
+      tbody.append(tr);
+      state.rows.set(p.id, { tr, cb });
+    }
+  }
+
+  /** The default: everything Suno has finished rendering, and nothing it has not. */
+  function pickComplete() {
+    state.picked = new Set(state.plan.filter((p) => p.status === 'complete').map((p) => p.id));
+    syncPicks();
+  }
+
+  function pickAll() {
+    state.picked = new Set(state.plan.map((p) => p.id));
+    syncPicks();
+  }
+
+  /**
+   * The paste box, resolved through core/select.mjs applyOnly — the same matcher as the CLI's
+   * `--only`, so a selector that works in one works in the other. An EMPTY box is not an empty
+   * filter: applyOnly would return every clip, and silently widening a deliberate narrowing to
+   * the whole workspace is how an accidental 60-clip run starts. Empty means "back to default".
+   */
+  function onOnly(raw) {
+    const list = raw.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!list.length) return pickComplete();
+    state.picked = new Set(applyOnly(state.clips, list).map((c) => c.id));
+    syncPicks();
+  }
+
+  function syncPicks() {
+    for (const [id, row] of state.rows) {
+      const on = state.picked.has(id);
+      row.cb.checked = on;
+      row.tr.classList.toggle('picked', on);
+    }
+    const n = state.picked.size;
+    set($('#clips-count'), state.plan.length ? S.clips.selected(n, state.plan.length) : '');
+    // core/select.mjs is explicit about who owns this rule: with nothing ticked the caller must
+    // NOT start, because an empty selector list means "no filter" and the whole workspace runs.
+    $('#start').disabled = !ENGINE_WIRED || n === 0;
+  }
+
+  // ───────────────────────────────────────────────────────────────── output folder
+
+  async function paintOutput() {
+    const v = $('#outdir .v');
+    const buttons = { pick: $('#pick-dir'), regrant: $('#regrant-dir'), change: $('#change-dir') };
+    const only = (which) => {
+      for (const [k, b] of Object.entries(buttons)) show(b, k === which);
+    };
+
+    if (outMode === 'opfs') {
+      state.out = null;
+      set(v, S.output.opfs);
+      return only(null);
+    }
+    let res;
+    try {
+      res = await outputDir.restoreFsaDir();
+    } catch (e) {
+      set(v, S.output.failed(msgOf(e)));
+      return only('pick');
+    }
+    if (!res) {
+      state.out = null;
+      set(v, S.output.none);
+      return only('pick');
+    }
+    if (res.needsGesture) {
+      // Deliberately not folded into the restore: requestPermission() throws outside a user
+      // gesture, which is exactly why output-dir.mjs splits the two.
+      state.out = null;
+      set(v, `${res.name} — ${S.output.regrantNeeded}`);
+      return only('regrant');
+    }
+    state.out = res;
+    set(v, res.name);
+    only('change');
+  }
+
+  function wireOutput() {
+    const guard = (fn) => async () => {
+      try {
+        await fn();
+      } catch (e) {
+        set($('#outdir .v'), S.output.failed(msgOf(e)));
+      }
+      await paintOutput();
+    };
+    $('#pick-dir').addEventListener('click', guard(() => outputDir.pickFsaDir()));
+    $('#regrant-dir').addEventListener('click', guard(() => outputDir.regrantFsaDir()));
+    $('#change-dir').addEventListener('click', guard(() => outputDir.forgetFsaDir()));
+  }
+
+  // ───────────────────────────────────────────────────────────────── doctor
+
+  function wireDoctor() {
+    const table = $('#doctor-results');
+    const summary = $('#doctor-summary');
+    const button = $('#doctor-run');
+
+    const rows = new Map();
+    for (const [i, id] of probes.entries()) {
+      const tr = document.createElement('tr');
+      tr.dataset.probe = id;
+      const cells = [`D${i + 1}`, '', ''].map((text, col) => {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (col === 1) td.className = 'status';
+        if (col === 2) td.className = 'detail';
+        tr.append(td);
+        return td;
+      });
+      rows.set(id, { status: cells[1], detail: cells[2] });
+      table.append(tr);
+    }
+
+    // '–' for a probe that answered null: not checked is not the same as passing. Details go in as
+    // textContent — some of it is a slice of a server response body, and a diagnostic that rendered
+    // that as HTML would be a diagnostic with an injection hole in it.
+    const render = ({ id, ok, detail }) => {
+      const row = rows.get(id);
+      if (!row) return;
+      row.status.textContent = ok === null ? S.glyph.na : ok ? S.glyph.ok : S.glyph.bad;
+      row.detail.textContent = detail;
+    };
+
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      set(summary, '');
+      for (const row of rows.values()) {
+        row.status.textContent = '';
+        row.detail.textContent = '';
+      }
+      try {
+        const { allOk } = await runDoctor({ onProbe: render });
+        set(summary, S.doctor.summary(allOk));
+      } catch (e) {
+        // runDoctor catches per probe, so reaching here means the panel itself broke.
+        set(summary, S.doctor.crashed(msgOf(e)));
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  // ───────────────────────────────────────────────────────────────── boot
+
+  function showSignIn(why) {
+    paintSession(false);
+    show($('#signin'), true);
+    show($('#browser'), false);
+    set($('#route .v'), S.unknown);
+    set($('#allowance .v'), S.unknown);
+    note($('#signin .detail'), why ? S.signIn.detail(why) : '');
+  }
+
+  async function boot() {
+    try {
+      await client.connect();
+      await client.token();
+    } catch (e) {
+      return showSignIn(msgOf(e));
+    }
+    paintSession(true);
+    show($('#signin'), false);
+    show($('#browser'), true);
+    note($('#clips-note'), S.clips.pick);
+    syncPicks();
+    await paintOutput();
+    await loadBilling();
+    await loadWorkspaces();
+  }
+
+  return {
+    async init() {
+      paintLabels();
+      paintSession(false);
+      wireDoctor();
+      wireOutput();
+      // The only URL in the app half of the extension lives in suno-client.mjs, which is why this
+      // goes through the client rather than naming suno.com here (the zero-URL guard, U-20).
+      $('#open-suno').addEventListener('click', () => { client.openSunoTab(); });
+      $('#ws-search').addEventListener('input', (e) => onSearch(e.target.value));
+      $('#only').addEventListener('input', (e) => onOnly(e.target.value));
+      $('#sel-all').addEventListener('click', pickAll);
+      $('#sel-complete').addEventListener('click', pickComplete);
+      await boot();
+    },
+  };
+}

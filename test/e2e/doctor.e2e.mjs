@@ -40,8 +40,15 @@ async function openSuno(h) {
   return suno;
 }
 
-/** Click Run doctor and wait for the run to finish (the summary is written last). */
+/**
+ * Click Run doctor and wait for the run to finish (the summary is written last).
+ *
+ * Task 4.1 folded the panel into a collapsed <details>: it is a diagnostic, not the job. Opening
+ * it here rather than asserting it is already open is deliberate — the default must stay closed,
+ * and E-4 pins that.
+ */
 async function runDoctor(app) {
+  await app.evaluate(() => { document.getElementById('doctor').open = true; });
   await app.click('#doctor-run');
   await app.waitForFunction(() => {
     const el = document.getElementById('doctor-summary');
@@ -92,7 +99,9 @@ test('E-2: with a signed-in suno.com every probe passes, and D2 reports the toke
     assert.match(rows.workspaces.detail, /3/); // three projects, num_total_results 3
     assert.match(rows['output-dir'].detail, /OPFS/);
 
-    assert.match(await app.textContent('#doctor-summary'), /true/);
+    // Task 4.1 replaced the developer-facing `allOk: true` with a sentence from strings.mjs; what
+    // is pinned is the verdict, not the wording of the two halves being interchangeable.
+    assert.match(await app.textContent('#doctor-summary'), /passed/i);
   } finally {
     await h.close();
   }
@@ -122,7 +131,7 @@ test('E-2: signed out, D2 says to sign in and the API probes report 401 rather t
 
     assert.equal(rows.workspaces.status, '✗');
 
-    assert.match(await app.textContent('#doctor-summary'), /false/);
+    assert.match(await app.textContent('#doctor-summary'), /failed/i);
   } finally {
     await h.close();
   }

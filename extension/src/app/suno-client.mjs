@@ -104,6 +104,28 @@ export class SunoClient {
     return withBackoff429(() => this.api(path, init), { sleep: this.#sleep });
   }
 
+  /**
+   * Put suno.com in front of the user — the one thing the signed-out screen can offer.
+   *
+   * It lives here rather than in the UI because this file is the only place in the app half of the
+   * extension allowed to name a URL (the zero-remote-code guard, U-20), and because the address is
+   * already the one `connect()` opens: two copies of it could drift apart, and the copy the user
+   * was sent to sign in on would then be a different page from the one the bridge looks for.
+   *
+   * Unlike `connect()`'s tab this one is FOREGROUND: the user asked to go there.
+   *
+   * @returns {Promise<object|null>} the created tab, or null if Chrome refused — the signed-out
+   *   screen stays on screen either way, so a failure here must not throw into a click handler.
+   */
+  async openSunoTab() {
+    try {
+      return await this.#chrome.tabs.create({ url: SUNO_TAB_URL, active: true });
+    } catch (e) {
+      this.#log('could not open the suno.com tab');
+      return null;
+    }
+  }
+
   /** Drop the port. The tab stays open: it is the user's tab, and we may not have opened it. */
   async close() {
     this.#teardown();

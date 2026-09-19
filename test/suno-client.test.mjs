@@ -292,3 +292,20 @@ test('suno-client imports only core/poll.mjs and touches chrome only through the
   assert.equal(src.match(/(^|[^.#\w])chrome\./m), null, 'chrome must come from the constructor');
   assert.equal(src.includes('console.log'), false, 'no console.log in shipped extension code');
 });
+
+// ─────────────────────────────────── openSunoTab: the signed-out screen's only offer
+
+test('openSunoTab opens suno.com in the foreground — the same address connect() adopts, from one constant', async () => {
+  // Two copies of the URL is the failure worth guarding: the user signs in on one page while the
+  // bridge keeps waiting for a tab matching the other, and the screen never changes.
+  const h = connected();
+  const tab = await h.client.openSunoTab();
+  assert.deepEqual(h.calls.create.at(-1), { url: 'https://suno.com/create', active: true });
+  assert.equal(tab.id, 99);
+});
+
+test('openSunoTab returns null instead of throwing when Chrome refuses, so a click handler cannot break the page', async () => {
+  const h = connected({ state: { createFails: true } });
+  assert.equal(await h.client.openSunoTab(), null);
+  for (const line of h.logs) assert.ok(!/test-token/.test(line));
+});

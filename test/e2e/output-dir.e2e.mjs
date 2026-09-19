@@ -79,7 +79,9 @@ test('E-3: with ?out=fsa and no folder chosen, Doctor D5 fails with "no folder c
 
     const app = await h.context.newPage();
     await app.goto(h.appUrl);
-    await app.click('#doctor-run');
+    // Task 4.1 folded Doctor into a collapsed <details>; it has to be opened before it can be clicked.
+  await app.evaluate(() => { document.getElementById('doctor').open = true; });
+  await app.click('#doctor-run');
     await app.waitForFunction(() => {
       const el = document.getElementById('doctor-summary');
       return !!el && el.textContent.trim().length > 0;

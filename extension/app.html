@@ -7,19 +7,99 @@
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <main id="app">
-      <h1>WAV Exporter for Suno</h1>
+    <!--
+      Structure only. Not one visible word lives in here: every label is written by ui.mjs from
+      strings.mjs, so Task 4.3 can swap the whole page into zh_TW without touching this file.
+      Rows (workspaces, clips, doctor probes) are built at runtime from data, which is also why
+      there is no placeholder markup to go stale.
+    -->
+    <header id="bar">
+      <h1 id="app-name"></h1>
       <p id="version"></p>
+      <div id="status">
+        <span id="session" class="pill"><span class="glyph"></span><span class="text"></span></span>
+        <span id="route" class="pill"><span class="k"></span><span class="v"></span></span>
+        <span id="allowance" class="pill">
+          <span class="k"></span>
+          <span class="v"></span>
+          <span class="meter"><span class="meter-fill"></span></span>
+        </span>
+      </div>
+    </header>
 
-      <!-- Rows are built by main.mjs from doctor.mjs's PROBES so the two cannot drift; a probe
-           added there shows up here with no markup change. -->
-      <section id="doctor">
-        <h2>Doctor</h2>
-        <button id="doctor-run" type="button">Run doctor</button>
+    <main id="app">
+      <!-- The signed-out screen. Shown alone: §"login is the first-glance fact". -->
+      <section id="signin" hidden>
+        <h2></h2>
+        <p class="body"></p>
+        <button id="open-suno" type="button"></button>
+        <p class="detail"></p>
+      </section>
+
+      <div id="browser" hidden>
+        <section id="ws-panel">
+          <h2 id="ws-title"></h2>
+          <input id="ws-search" type="search" autocomplete="off" spellcheck="false" />
+          <ul id="workspaces"></ul>
+          <p id="ws-note" class="note"></p>
+        </section>
+
+        <section id="clips-panel">
+          <div class="panel-head">
+            <h2 id="clips-title"></h2>
+            <span id="clips-count" class="note"></span>
+            <div class="picks">
+              <button id="sel-all" type="button"></button>
+              <button id="sel-complete" type="button"></button>
+            </div>
+          </div>
+
+          <div class="only-row">
+            <label id="only-label" for="only"></label>
+            <input id="only" type="text" autocomplete="off" spellcheck="false" />
+          </div>
+
+          <!-- planFiles' warnings (a title long enough to lose its workspace prefix). Hidden
+               until there is something to say; never a permanently empty strip. -->
+          <ul id="warnings" hidden></ul>
+
+          <table id="clips">
+            <thead>
+              <tr>
+                <th class="pick"></th>
+                <th class="status"></th>
+                <th class="dur"></th>
+                <th class="title"></th>
+                <th class="file"></th>
+              </tr>
+            </thead>
+            <tbody id="clip-rows"></tbody>
+          </table>
+          <p id="clips-note" class="note"></p>
+        </section>
+
+        <footer id="run">
+          <div id="outdir">
+            <span class="k"></span>
+            <span class="v"></span>
+            <button id="pick-dir" type="button" hidden></button>
+            <button id="regrant-dir" type="button" hidden></button>
+            <button id="change-dir" type="button" hidden></button>
+          </div>
+          <button id="start" type="button" disabled></button>
+        </footer>
+      </div>
+
+      <!-- Rows are built from doctor.mjs's PROBES so the two cannot drift; a probe added there
+           shows up here with no markup change. Folded away: it is a diagnostic, not the job. -->
+      <details id="doctor">
+        <summary></summary>
+        <button id="doctor-run" type="button"></button>
         <table id="doctor-results"></table>
         <p id="doctor-summary"></p>
-      </section>
+      </details>
     </main>
+
     <script type="module" src="src/app/main.mjs"></script>
   </body>
 </html>
