@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T11:05:06.284Z
+更新：2026-09-19T11:14:14.256Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -17,8 +17,8 @@
 | 3.2 | done | 1 | 85e36bc | opus ✓ / sonnet ✓ | OPFS 30 MB 寫入 87 ms；FSA 實機留 5.3 |
 | 3.3 | done | 1 | 311c112 | opus ✓ / sonnet ✓ | throw 文案與 Node 逐字相同；無快取 |
 | 3.4 | done | 1 | 288ada4 | opus ✓ / sonnet ✓ | 21 整合案例；並行 6 實測；abort 深查通過 |
-| 3.5 | in-progress | 1 | | | |
-| 4.1 | todo | | | | |
+| 3.5 | done | 1 | 20b86ea | opus ✓ / sonnet ✓ | sample-synthetic；結果檔 key 順序雙向釘住 |
+| 4.1 | in-progress | 1 | | | |
 | 4.2 | todo | | | | |
 | 4.3 | todo | | | | |
 | 5.1 | todo | | | | |
@@ -51,6 +51,8 @@
   4. 預期：D1–D4、D6 ✓；D5 ✗ not implemented until output-dir lands（Task 3.2 才做，屬預期）；D7 –
   5. 重點：D3。若 ✗ 且 detail 是 HTTP 0 Failed to fetch，代表真實 suno.com 的 CSP 擋了 ISOLATED world 的 fetch → 啟動 §3.2 後備（fetch 移到 cs-main）。請貼 detail 原文。
   不花 credits、不花 download allowance。
+
+- [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
 ## 已回填的待驗證事實
 - §3.2 CSP：
