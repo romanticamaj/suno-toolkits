@@ -23,6 +23,10 @@ import { sanitize, fmtDur, planFiles } from '../extension/src/core/naming.mjs';
 import { applyOnly, matchWorkspace } from '../extension/src/core/select.mjs';
 import { collectPages } from '../extension/src/core/paging.mjs';
 import { DOWNLOAD_POOL } from '../extension/src/core/constants.mjs';
+import { checkWavSize, readEmbeddedId, verifyWav } from '../extension/src/core/wav.mjs';
+import { billingShape, decideWavRoute, quotaGuard, tripwire } from '../extension/src/core/billing.mjs';
+import { interpretStudioPoll, interpretLegacyPoll, withBackoff429, pool } from '../extension/src/core/poll.mjs';
+import { makeWav } from './helpers/make-wav.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CORE_DIR = path.join(HERE, '..', 'extension', 'src', 'core');
@@ -203,4 +207,108 @@ test('collectPages: no response at all is also a throw, not an empty list read a
   await assert.rejects(
     collectPages(async () => null, { itemsOf: j => j.items, totalOf: j => j.total, maxPages: 5 }),
     /page 1.*no response/);
+});
+
+// ───────────────────────────────────────────────── U-9…U-11 wav verification
+//
+// Both failures these guard against LOOK like success: a truncated transfer keeps a valid RIFF
+// header and plays for a few seconds, and the wrong take under the right name is a full, valid
+// WAV. Nothing downstream ever notices, which is exactly why they are tested here.
+
+const readerOf = bytes => (off, len) => bytes.subarray(off, Math.min(bytes.length, off + len));
+
+test('verifyWav: a truncated file keeps a valid RIFF header and is caught by size vs duration', async () => {
+  const full = makeWav({ seconds: 10, clipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  const cut = full.subarray(0, Math.floor(full.length * 0.9));
+  const r = await verifyWav({ size: cut.length, duration: 10, clipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', readAt: readerOf(cut) });
+  assert.equal(r.ok, false); assert.match(r.reason, /truncated/);
+});
+
+test('verifyWav: the wrong take under the right name is caught by the embedded clip id', async () => {
+  const bytes = makeWav({ seconds: 5, clipId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+  const r = await verifyWav({ size: bytes.length, duration: 5, clipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', readAt: readerOf(bytes) });
+  assert.equal(r.ok, false); assert.match(r.reason, /different take/);
+});
+
+test('readEmbeddedId: finds the LIST chunk even when it sits AFTER the data chunk', async () => {
+  const bytes = makeWav({ seconds: 2, clipId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', listAfterData: true });
+  assert.equal(await readEmbeddedId(readerOf(bytes), bytes.length), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+});
+
+test('readEmbeddedId: no LIST chunk → null, and verifyWav then reports idVerified:false but ok', async () => {
+  const bytes = makeWav({ seconds: 2, clipId: null });
+  assert.equal(await readEmbeddedId(readerOf(bytes), bytes.length), null);
+  const r = await verifyWav({ size: bytes.length, duration: 2, clipId: 'x', readAt: readerOf(bytes) });
+  assert.equal(r.ok, true); assert.equal(r.idVerified, false);
+});
+
+test('checkWavSize: a tiny file and a non-RIFF file are refused before any chunk walking', () => {
+  const riff = new Uint8Array([0x52, 0x49, 0x46, 0x46]);
+  assert.equal(checkWavSize({ size: 99999, duration: 0, head4: riff }).ok, false);
+  assert.equal(checkWavSize({ size: 2000000, duration: 0, head4: new Uint8Array([1, 2, 3, 4]) }).ok, false);
+  assert.equal(checkWavSize({ size: 2000000, duration: 10, head4: riff }).ok, true);
+});
+
+// ───────────────────────────────────────────────── U-12…U-15 billing, quota, tripwire
+//
+// This is the money surface. A misread here does not throw — it silently picks the COUNTED route
+// and skips the allowance guard, which is how a 60-clip batch could spend a whole Premier period
+// without a word.
+
+test('billingShape: a 200 with a drifted shape is refused exactly like an HTTP error', () => {
+  assert.equal(billingShape({ accessible_features: [], download_usage: { current_period_downloads_used: 1 } }).ok, false);
+  assert.equal(billingShape({ __error: 503 }).ok, false);
+  assert.equal(billingShape(null).ok, false);
+  const good = billingShape({ accessible_features: [{ name: 'studio' }], download_usage: { current_period_downloads_used: 0, current_period_downloads_limit: 60 } });
+  assert.equal(good.ok, true); assert.ok(good.features.has('studio'));
+});
+
+test('decideWavRoute: studio when available, legacy when forced or unavailable', () => {
+  assert.equal(decideWavRoute({ legacyFlag: false, features: new Set(['studio']) }), 'studio');
+  assert.equal(decideWavRoute({ legacyFlag: true, features: new Set(['studio']) }), 'legacy');
+  assert.equal(decideWavRoute({ legacyFlag: false, features: new Set() }), 'legacy');
+});
+
+test('quotaGuard: only the legacy route is guarded; additional_download_remaining is NOT counted', () => {
+  const usage = { current_period_downloads_used: 58, current_period_downloads_limit: 60, additional_download_remaining: 7 };
+  assert.deepEqual(quotaGuard({ todoCount: 3, usage, route: 'legacy', force: false }), { ok: false, remaining: 2 });
+  assert.equal(quotaGuard({ todoCount: 3, usage, route: 'legacy', force: true }).ok, true);
+  assert.equal(quotaGuard({ todoCount: 300, usage, route: 'studio', force: false }).ok, true);
+});
+
+test('tripwire: trips only when used moved; a missing re-read is not evidence', () => {
+  const before = { current_period_downloads_used: 3 };
+  assert.deepEqual(tripwire({ before, now: { current_period_downloads_used: 3 } }), { tripped: false });
+  assert.deepEqual(tripwire({ before, now: null }), { tripped: false });
+  assert.deepEqual(tripwire({ before, now: { current_period_downloads_used: 5 } }), { tripped: true, spent: 2 });
+});
+
+// ───────────────────────────────────────────────── U-16…U-18 poll interpretation, backoff, pool
+
+test('interpretStudioPoll: ready/processing/rate_limited/error/http map to distinct kinds', () => {
+  assert.deepEqual(interpretStudioPoll({ ok: true, status: 'ready', download_url: 'u' }), { kind: 'ready', url: 'u' });
+  assert.equal(interpretStudioPoll({ ok: true, status: 'processing' }).kind, 'wait');
+  assert.equal(interpretStudioPoll({ ok: false, reason: 'rate_limited' }).kind, 'rate_limited');
+  assert.equal(interpretStudioPoll({ ok: false, status: 'error', detail: 'x' }).kind, 'error');
+  assert.equal(interpretStudioPoll({ __error: 403 }).kind, 'http');
+  assert.equal(interpretStudioPoll(null).kind, 'wait');
+});
+
+test('interpretLegacyPoll: 404 keeps waiting, other HTTP errors surface', () => {
+  assert.equal(interpretLegacyPoll({ __error: 404 }).kind, 'wait');
+  assert.equal(interpretLegacyPoll({ __error: 500 }).kind, 'http');
+  assert.deepEqual(interpretLegacyPoll({ wav_file_url: 'u' }), { kind: 'ready', url: 'u' });
+});
+
+test('withBackoff429: retries 429 with 2s→30s capped backoff, returns the last result after 6 tries', async () => {
+  const waits = []; let n = 0;
+  const r = await withBackoff429(async () => (++n, { __error: 429 }), { sleep: async ms => waits.push(ms) });
+  assert.equal(r.__error, 429); assert.equal(n, 6);
+  assert.deepEqual(waits, [2000, 4000, 8000, 16000, 30000, 30000]);
+});
+
+test('pool: at most `limit` in flight, results keep input order', async () => {
+  let inFlight = 0, peak = 0;
+  const out = await pool([3, 1, 2], 2, async x => { inFlight++; peak = Math.max(peak, inFlight); await new Promise(r => setTimeout(r, x)); inFlight--; return x * 10; });
+  assert.deepEqual(out, [30, 10, 20]); assert.equal(peak, 2);
 });
