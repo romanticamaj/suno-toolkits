@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T10:33:03.061Z
+更新：2026-09-19T10:42:35.921Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -15,8 +15,8 @@
 | 2.3 | done | 1 | 6dafcf8 | opus ✓ / sonnet ✓ | live-pending: L-1 真機 Doctor；D1 失敗的 skip 邏輯無測試覆蓋（非阻斷） |
 | 3.1 | done | 2 | c06827c, d157ce6 | opus ✓ / sonnet ✓ | 第 2 輪：acquireActive 回讀確認 + 承認 storage.local 無 CAS；schema 無 force/legacy |
 | 3.2 | done | 1 | 85e36bc | opus ✓ / sonnet ✓ | OPFS 30 MB 寫入 87 ms；FSA 實機留 5.3 |
-| 3.3 | in-progress | 1 | | | |
-| 3.4 | todo | | | | |
+| 3.3 | done | 1 | 311c112 | opus ✓ / sonnet ✓ | throw 文案與 Node 逐字相同；無快取 |
+| 3.4 | in-progress | 1 | | | |
 | 3.5 | todo | | | | |
 | 4.1 | todo | | | | |
 | 4.2 | todo | | | | |
