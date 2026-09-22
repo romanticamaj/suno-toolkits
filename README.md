@@ -26,7 +26,7 @@ see [Extension](#extension) below.
 ## Requirements
 
 - **Google Chrome** installed, and a **paid Suno plan** (WAV export and v5/v5.5 need it)
-- `npm install && npx playwright install chrome` once, then one manual Suno sign-in on first run — both skills share that profile
+- `npm install && npx playwright install chrome` in the plugin directory, then one manual Suno sign-in on first run — both skills share that profile. The install step repeats after each plugin update (every version gets a fresh directory); the sign-in does not. The skill prints the exact command when it is needed
 - For the Chrome extension instead: **Chrome 122 or newer**, and the same paid Suno plan. Nothing else — no Node, no plugin
 - Only for the fallback (model-driven) paths: the **Claude extension** in Chrome, Claude Code started with **`claude --chrome`**, and that Chrome logged in to suno.com
 

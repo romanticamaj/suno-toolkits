@@ -90,8 +90,13 @@ Beyond that, stop: re-verifying all of them by hand duplicates what the script j
 ### Notes on invocation
 
 - `<skill>` is this skill's own directory — the script sits beside this file.
-- **First use on a machine** needs `npm install && npx playwright install chrome` in the repo
-  root, then a one-time sign-in. If the script prints `sign-in required (no TTY)`, give the user
+- **First use, and again after every plugin update**, needs `npm install && npx playwright install chrome`
+  in the plugin root — `<skill>/../..`, the directory holding `package.json`. For a marketplace
+  install that is the versioned plugin cache (`~/.claude/plugins/cache/<marketplace>/suno-toolkits/<version>/`),
+  not a repo, and each update lands in a new directory without `node_modules`. If the script reports
+  playwright missing it prints the exact `cd … && npm install …` line: run that (foreground, it is
+  quick), then retry. After that comes a one-time sign-in, which survives updates (the profile lives
+  outside the plugin). If the script prints `sign-in required (no TTY)`, give the user
   the command it printed and ask them to run it with a `! ` prefix in this session:
   `! node "<skill>/scripts/download.mjs" --login`
   (the same profile serves `/suno-submit`, so a sign-in done there counts here).

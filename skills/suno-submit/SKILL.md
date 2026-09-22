@@ -107,8 +107,12 @@ Then point at the next step: `/suno-download "<workspace name>"` once Suno has r
 
 - `<skill>` is this skill's own directory — the scripts sit beside this file, so build the path from
   it rather than assuming a repo location.
-- **First use on a machine** also needs `npm install && npx playwright install chrome` in the
-  repo root. If the script reports playwright missing, run that (foreground, it is quick), then retry.
+- **First use, and again after every plugin update**, needs `npm install && npx playwright install chrome`
+  in the plugin root — `<skill>/../..`, the directory holding `package.json`. For a marketplace
+  install that is the versioned plugin cache (`~/.claude/plugins/cache/<marketplace>/suno-toolkits/<version>/`),
+  not a repo, and each update lands in a new directory without `node_modules`. If the script reports
+  playwright missing it prints the exact `cd … && npm install …` line: run that (foreground, it is
+  quick), then retry. The sign-in survives updates — the profile lives outside the plugin.
 - Pass the user's path through verbatim, quoted. Episode folders contain spaces and CJK.
 
 ---
