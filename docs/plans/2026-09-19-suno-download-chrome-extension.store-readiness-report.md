@@ -1,5 +1,11 @@
 # Store readiness report — 2026-09-19
 
+> **更新 2026-09-24 — P-5 已解，本報告其餘部分仍是 2026-09-19 的狀態。** 站長已把
+> `romanticamaj/suno-toolkits` 設為 public，隱私權政策 URL 現在回 200。詳見下方 P-5 一節。
+> 本報告是**當時的快照加待辦清單，不是現況**：引用任何一條之前，先驗證它是否已經被處理掉
+> （`gh repo view --json visibility`、`curl -o /dev/null -w "%{http_code}"`、
+> `git log`），不要拿這裡的 `human-pending` 當作今天仍然成立。
+
 最終 gate 逐項核對測試計畫 §6 的 P-1～P-13，外加 L-7 與 M-14 的評估。所有可自動化的項目都在
 2026-09-19 實際執行過，指令與關鍵輸出附在證據欄。本報告不改動任何其他檔案。
 
@@ -11,17 +17,17 @@
 ## 結論：NOT READY
 
 程式碼、封裝與文案這一側**全部通過**，沒有任何一項需要改程式。擋住送審的四件事全部是站長
-的動作或決定，沒有一件是 subagent 能代勞的：
+的動作或決定，沒有一件是 subagent 能代勞的（其中 P-5 已於 2026-09-24 解決，剩三件）：
 
 | 擋件 | 為什麼擋 |
 |---|---|
-| **P-5 隱私權政策 URL 404** | repo 目前是私有的。審核員在這個欄位拿到 404 會直接退件——這是最硬的一道，必須先解 |
+| ~~**P-5 隱私權政策 URL 404**~~ | ~~repo 目前是私有的~~ **已於 2026-09-24 解決**：repo 已公開，URL 回 200 |
 | **P-10 L-1～L-6 一項都沒有紀錄** | progress 檔的「已回填的待驗證事實」三格（§3.2 真實 CSP、§3.3 FSA 持久授權、D7 WAV host）仍是空的。D7 尤其：manifest 的 `host_permissions` 對不對，目前是**推論**而非實測 |
 | **P-2 / P-12 版本與 tag** | manifest 還在 `0.1.0`，計畫是送審前定 `1.0.0`；tag 要等上傳被接受後才打 |
 | **P-11 開發者帳號** | 一次性註冊費與身分驗證，只有站長能做 |
 
-除 P-5 外還有三個站長決定（發布者名稱／email、listing 的「Studio 路徑實測不計數」那句去留、
-D7），列在下方「站長決定事項」。
+P-5 已解。另外三個站長決定（發布者名稱／email、listing 的「Studio 路徑實測不計數」那句去留、
+D7）仍未決，列在下方「站長決定事項」。
 
 ---
 
@@ -33,7 +39,7 @@ D7），列在下方「站長決定事項」。
 | P-2 | 部分 ✓ / **human-pending** | `minimum_chrome_version: "122"` ✓、`default_locale: "en"` ✓；`version` 仍是 `0.1.0`，送審前要改 `1.0.0` |
 | P-3 | ✓（D7 未解） | `permissions: ["storage"]`、`host_permissions: ["https://suno.com/*", "https://suno-data-uploads.s3.amazonaws.com/*"]`，恰為要求的三項；`permissions.md` 三節齊全。L-3 尚未跑，若發現別的 WAV host 要補 |
 | P-4 | ✓ | grep 只回三行，全部是 suno.com / studio-api 常數 |
-| P-5 | ✗ **human-pending** | `curl -L` 對 blob URL 與 raw URL 都回 **404** |
+| P-5 | ✓（2026-09-24 解決） | 2026-09-19 時 blob 與 raw URL 都回 **404**；repo 公開後複驗回 **200** |
 | P-6 | ✓ | `permissions.md` 九列全 No，與 privacy-policy.md「What we collect: **Nothing**」「no remote code」一致 |
 | P-7 | ✓ | icon 16/32/48/128、promo 440×280、screenshots 三張 1280×800，實讀 PNG header |
 | P-8 | ✓ | 人讀兩份 listing：無關鍵字堆砌、無推薦詞、含 "Not affiliated"、單一目的句在 `permissions.md` |
@@ -124,7 +130,17 @@ origin  https://github.com/romanticamaj/suno-toolkits.git (fetch)
 ```
 
 blob 與 raw 兩種形式都 404，且未登入的 curl 拿到 404 正是 GitHub 對私有 repo 的標準回應。
-結論：**repo 目前非公開，這個 URL 送出去必被退件。** 這是本次 gate 最硬的一道。
+當時的結論：**repo 非公開，這個 URL 送出去必被退件。**
+
+**2026-09-24 複驗 — 已解決。** 站長採用了下方決定事項 1 的第一個選項（把 repo 設為 public），
+所以 listing 與 `permissions.md` 裡的 URL 都不必改：
+
+```
+$ gh repo view romanticamaj/suno-toolkits --json visibility,isPrivate
+{"isPrivate":false,"visibility":"PUBLIC"}
+$ curl -s -o /dev/null -w "%{http_code}" -L "https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md"
+200
+```
 
 ### P-6 — privacy practices 表單一致性
 
@@ -424,10 +440,9 @@ progress 檔「已回填的待驗證事實」中仍為空白的三格，逐一�
 
 ## 站長決定事項（不決定就不能送審）
 
-1. **repo 是否公開（P-5，最優先）。** 隱私權政策 URL 現在是 404。兩個選項：把
-   `romanticamaj/suno-toolkits` 設為 public，URL 直接生效；或維持私有，另外用一個小的公開
-   repo 開 GitHub Pages 放政策，然後把 `listing.en.md`、`listing.zh_TW.md`、`permissions.md`
-   三處的 URL 一起改掉。不做這個決定就不能送審。
+1. ~~**repo 是否公開（P-5，最優先）。**~~ **已決定並執行（2026-09-24）：repo 設為 public**，
+   URL 直接生效，三處 listing 的 URL 都不用改。（另一個沒被採用的選項是維持私有、另開一個小
+   的公開 repo 用 GitHub Pages 放政策。）
 2. **發布者名稱與驗證 email。** dashboard 必填。文件刻意不寫 email（政策一律指向 GitHub
    issues），所以這兩個值只存在於 dashboard，請自行決定要露出什麼。
 3. **listing 的「Studio 路徑實測不計數」那句去留。** 兩份 listing 各有一段（en 的第二個
@@ -449,7 +464,8 @@ progress 檔「已回填的待驗證事實」中仍為空白的三格，逐一�
 
 ## 上架操作步驟（站長執行）
 
-1. **先解 P-5**（決定事項 1），再跑 L-1。L-1 的 D3 若被 CSP 擋，停下來改程式，不要繼續往下。
+1. ~~先解 P-5~~（已完成，repo 已公開）。從 **L-1** 開始跑。L-1 的 D3 若被 CSP 擋，停下來改
+   程式，不要繼續往下。
 2. 把 `extension/manifest.json` 的 `version` 改成 `1.0.0` → 只 stage 這個檔案 commit（repo
    慣例禁止 `git add -A` / `git add .`）→ `npm run release:ext` → **記下印出的 SHA-256**
    （會與本報告的 `f85bb7bb…` 不同，那個綁的是 0.1.0）。
