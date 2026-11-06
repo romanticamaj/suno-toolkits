@@ -23,6 +23,28 @@ import { fileURLToPath } from 'node:url';
 const EXTENSION_DIR = path.resolve(fileURLToPath(new URL('../../extension', import.meta.url)));
 
 /**
+ * The first install opens app.html by itself (sw.js), and that page boots like any other: it finds
+ * no suno.com tab and opens one of its own, on the REAL suno.com, because the mock's routes do not
+ * exist yet and Playwright cannot route a tab created that way until its second load anyway. Left
+ * running it is a second client in every test, with a second tab in the list the test is looking
+ * at, so it is closed before the test starts, along with whatever it managed to open.
+ */
+async function dismissInstallPage(context, extensionId, sw) {
+  const isInstallPage = (p) => p.url().startsWith(`chrome-extension://${extensionId}/`);
+  const page = context.pages().find(isInstallPage)
+    || await context.waitForEvent('page', { predicate: isInstallPage, timeout: 5000 }).catch(() => null);
+  if (!page) return;
+  await page.waitForLoadState('load').catch(() => {});
+  // Its tabs.create is a couple of awaits behind the load event.
+  await new Promise((r) => setTimeout(r, 300));
+  await page.close();
+  await sw.evaluate(async () => {
+    const tabs = await chrome.tabs.query({ url: 'https://suno.com/*' });
+    await Promise.all(tabs.map((t) => chrome.tabs.remove(t.id)));
+  });
+}
+
+/**
  * @param {object} [o]
  * @param {string} [o.outMode] value for app.html's `?out=` — 'opfs' keeps E2E writes inside the
  *   browser's own origin-private file system, so no test ever touches the real Downloads folder.
@@ -60,6 +82,8 @@ export async function launchWithExtension({ outMode = 'opfs', consent = true, la
   // app.html's first paint, and the app page is the thing whose first paint we are arranging.
   await sw.evaluate((ui) => chrome.storage.local.set({ ui }),
     { lang, theme, ...(consent ? { consentAt: Date.now() } : {}) });
+
+  await dismissInstallPage(context, extensionId, sw);
 
   return {
     context,

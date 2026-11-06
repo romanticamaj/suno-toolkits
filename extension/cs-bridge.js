@@ -10,10 +10,9 @@
 (() => {
   const STUDIO_API = 'https://studio-api-prod.suno.com';
   const PORT_NAME = 'suno-wav-bridge';
-  const TOKEN_TIMEOUT_MS = 8000; // Clerk may still be booting when the app connects.
 
-  /** Ask the MAIN world for a fresh token. Resolves null on error or timeout. */
-  function askToken() {
+  /** Ask the MAIN world for its token. Resolves null on error or timeout. */
+  function askToken(timeoutMs = 8000) {
     return new Promise((resolve) => {
       const id = crypto.randomUUID();
       let settled = false;
@@ -28,7 +27,7 @@
         if (ev.source !== window || !ev.data || ev.data.__sunoWav !== 'res' || ev.data.id !== id) return;
         finish(ev.data.token || null);
       };
-      const timer = setTimeout(() => finish(null), TOKEN_TIMEOUT_MS);
+      const timer = setTimeout(() => finish(null), timeoutMs);
       window.addEventListener('message', onMessage);
       window.postMessage({ __sunoWav: 'req', id, op: 'token' }, location.origin);
     });
@@ -66,7 +65,8 @@
     port.onMessage.addListener(async (msg) => {
       if (!msg || msg.id === undefined) return;
       const reply = (body) => { if (open) try { port.postMessage({ id: msg.id, ...body }); } catch {} };
-      if (msg.op === 'ping') return reply({ ok: true, version: chrome.runtime.getManifest().version });
+      // hasToken is a boolean on purpose, and 300 ms keeps it inside the app's 500 ms ping window.
+      if (msg.op === 'ping') return reply({ ok: true, version: chrome.runtime.getManifest().version, hasToken: !!(await askToken(300)) });
       if (msg.op === 'token') {
         const token = await askToken();
         return reply(token ? { token } : { error: 'no-token' });

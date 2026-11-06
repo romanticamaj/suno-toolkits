@@ -4,7 +4,7 @@
  *
  * Why this exists rather than "just try a download and see": the failures this project cares about
  * are the ones that look like success. A suno.com CSP that blocks the ISOLATED world's fetch
- * (§3.2 D2/D3), a workspace list that comes back 401 because Clerk quietly signed the user out, an
+ * (§3.2 D2/D3), a workspace list that comes back 401 because the session quietly ended, an
  * S3 host permission dropped from the manifest — each of those surfaces mid-job as a stalled
  * progress bar. D3 in particular IS the CSP answer: a `__error: 0` with a network-layer message in
  * `body` is what a CSP block looks like from in here, so that detail is shown verbatim (minus the
@@ -73,7 +73,10 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, s
     const installed = chrome.runtime.getManifest().version;
     const bridge = client.bridgeVersion;
     const stale = bridge && bridge !== installed ? ` (${S.doctor.detail.staleBridge})` : '';
-    emit('suno-tab', true, `tab ${client.tabId}, bridge v${bridge || installed}${stale}`);
+    // No tab id means the bridge that answered was in a tab of ours, closed again on finding
+    // nobody signed in. D1's question was whether a bridge answers; D2 reports the rest.
+    const tab = client.tabId === null ? '' : `tab ${client.tabId}, `;
+    emit('suno-tab', true, `${tab}bridge v${bridge || installed}${stale}`);
   } catch (e) {
     const detail = e && e.code === 'no-tab' ? S.doctor.detail.noTab
       : e && e.code === 'no-bridge' ? S.doctor.detail.noBridge
@@ -84,8 +87,8 @@ export async function runDoctor({ chrome, client, outMode, onProbe = () => {}, s
   if (!bridgeOk) {
     for (const id of ['token', 'billing', 'workspaces']) emit(id, false, S.doctor.detail.skipped);
   } else {
-    // D2 — a token exists. Length and a six-character prefix are enough to tell "Clerk answered"
-    // from "Clerk answered with something odd", and are not enough to use.
+    // D2 — a token exists. Length and a six-character prefix are enough to tell "the page had one"
+    // from "the page had something odd", and are not enough to use.
     try {
       const token = await client.token();
       emit('token', true, `${token.length} chars, ${token.slice(0, 6)}…`);

@@ -1,10 +1,10 @@
 /**
- * E-7. What happens when the thing everything depends on — one suno.com tab with a live Clerk
+ * E-7. What happens when the thing everything depends on — one suno.com tab with a live
  * session — goes away, comes back, or was never there.
  *
  * This is the failure mode the extension cannot avoid, only handle well. The bridge lives in a
- * tab the user owns: they can close it, Chrome's Memory Saver can discard it, and Clerk can
- * expire the session inside it while a 60-clip export is half done. Each of those is invisible
+ * tab the user owns: they can close it, Chrome's Memory Saver can discard it, and the session can
+ * expire inside it while a 60-clip export is half done. Each of those is invisible
  * from the app page until a call fails, and each used to end the run in a way that cost the user
  * something real:
  *
@@ -14,8 +14,8 @@
  *   - A run that ends `failed` is not offered back at all (4.3's banner ignores that phase), so
  *     the only route forward was to re-tick the workspace and re-download what was already on
  *     disk, out of a monthly allowance.
- *   - An expired Clerk token (they live about a minute) looked exactly like being signed out, on
- *     a session that was in fact perfectly valid.
+ *   - An expired token (they live an hour) looked exactly like being signed out, on a session that
+ *     was in fact perfectly valid.
  *
  * So all three are asserted from the screen: signing in elsewhere and coming back must lead into
  * the app, losing the tab mid-run must end `stopped` with a result file and an offer to resume,
@@ -150,8 +150,8 @@ test('E-7 / I-17: one 401 is an expired token, not a signed-out session — the 
   const h = await launchWithExtension({ outMode: 'opfs' });
   try {
     // Read 1 is the page's own billing read at boot; read 2 is the engine's, and that is the one
-    // staged to fail. The bridge asks Clerk for a token on every call, so the client's single
-    // retry mints a fresh one — if it did not, this run would end on the sign-in instruction.
+    // staged to fail. The client's single retry is what carries it — if it did not, this run would
+    // end on the sign-in instruction.
     await installMockSuno(h.context, {
       fixturesDir, wavSeconds: 'clip', billingBehaviour: (n) => (n === 2 ? { __http: 401 } : null),
     });

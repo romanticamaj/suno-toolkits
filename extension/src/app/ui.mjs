@@ -15,7 +15,7 @@
  *     against the table, so a typo in one is a failed test rather than a blank label on screen.
  *   - Every piece of runtime content goes in through `textContent`. Titles and workspace names
  *     come off the network, and a renderer that put them in with innerHTML would be an injection
- *     hole in a page that holds a Clerk session.
+ *     hole in a page that can reach a Suno session.
  *
  * `S` is a `let`, not a parameter: the language switch in the header rebinds it and repaints the
  * page in place. That is why nothing in here captures a *string* for later — the deferred pieces
@@ -86,7 +86,7 @@ const WARNING_TEXT = {
  * rather than a generic "something went wrong".
  *
  * 401 and 403 on the WAV conversion are entitlement, not session: the client has already retried
- * a 401 with a fresh Clerk token by the time the engine records one (suno-client.mjs apiRetry),
+ * a 401 on a renewed token by the time the engine records one (suno-client.mjs apiRetry),
  * so what is left is an account that may not export WAV. Telling that user to sign in again would
  * send them round a loop that cannot end.
  */

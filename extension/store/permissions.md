@@ -34,9 +34,13 @@ No token, no credential and no song content is ever placed in storage.
 Two content scripts are injected into suno.com, and they are the only way the extension reaches
 Suno:
 
-- One asks the page's own Clerk client for the user's existing session token
-  (`window.Clerk.session.getToken()`). The token is fetched fresh for every request, kept in memory
-  for that request only, and never stored or logged.
+- One observes the requests Suno's own page sends to Suno's API and reads the session token they
+  carry in their `Authorization` header, which is the user's existing session; Suno's page no longer
+  offers it any other way. To do that it runs at `document_start` in the page's own world, and
+  observes `fetch` and `XMLHttpRequest` without changing what they do: every request goes out and
+  comes back as the page made it. It looks at nothing but the destination of a request until that
+  is Suno's API, and at nothing but that one header after. The token is kept in that page's memory
+  only, is never stored or logged, and is never sent anywhere but Suno.
 - The other issues the API calls to `studio-api-prod.suno.com` from within that page, so they carry
   the same origin, referer and headers as Suno's own web app. Because the requests originate in a
   suno.com frame, the extension needs **no host permission for `studio-api-prod.suno.com` at all**.
@@ -84,7 +88,7 @@ check before a `.zip` is produced.
 | Personally identifiable information | **No** | Never read, never stored, never transmitted. |
 | Health information | **No** | — |
 | Financial and payment information | **No** | The extension reads the account's remaining download allowance from Suno's own API in order to display it and, on the counted (legacy) download route, to refuse an oversized batch. It is read in memory for that check, is not stored, and is not transmitted anywhere. No payment details are accessed. |
-| Authentication information | **No** | The extension uses the session the user is *already* signed in with on suno.com. A session token is requested from the page for each API call and held in memory for the duration of that call only. It is never stored, never logged, and never sent anywhere but Suno's own API. |
+| Authentication information | **No** | The extension uses the session the user is *already* signed in with on suno.com. The session token is observed on the requests Suno's own page sends to Suno's API and is kept only in that page's memory. It is never stored, never logged, and never sent anywhere but Suno's own API. |
 | Personal communications | **No** | — |
 | Location | **No** | — |
 | Web history | **No** | — |
@@ -112,6 +116,10 @@ Short answers, in case the review comes back with a question:
 - **Why does it need the user's session token?** Because it acts as the signed-in user against
   Suno's own API, exactly as Suno's own web page does. There is no other way to list the user's own
   songs or obtain their download links.
+- **Why does it wrap `fetch` and `XMLHttpRequest`?** Suno's page no longer exposes the session
+  token, and its own requests are the only place the token appears. The wrappers observe; they
+  change no argument, return value or error, and a failure inside them cannot stop the page's
+  request. The token they see stays in that page's memory.
 - **Does it circumvent anything?** No. It calls Suno's documented endpoints with the user's own
   credentials, and it has no "force" or "bypass" option of any kind. It reads the account's
   download allowance and, on the counted (legacy) download route, refuses to start a batch larger

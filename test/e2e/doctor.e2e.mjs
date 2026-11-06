@@ -6,7 +6,7 @@
  * that it tells the truth in each of the three states the user can actually be in.
  *
  * Case 1 is the happy path, and it doubles as the §0 principle-3 guard: a diagnostic that helpfully
- * prints the Clerk token is exactly the leak the whole design is built to avoid, so D2's detail is
+ * prints the session token is exactly the leak the whole design is built to avoid, so D2's detail is
  * asserted NOT to contain it.
  *
  * Case 2 is signed out. The distinction that matters there is "sign in" versus "Suno is down": a
@@ -71,7 +71,7 @@ function readRows(app) {
 test('E-2: with a signed-in suno.com every probe passes, and D2 reports the token without revealing it', async () => {
   const h = await launchWithExtension({ outMode: 'opfs' });
   try {
-    await installMockSuno(h.context, { fixturesDir });
+    const mock = await installMockSuno(h.context, { fixturesDir });
     await openSuno(h);
 
     const app = await h.context.newPage();
@@ -86,10 +86,11 @@ test('E-2: with a signed-in suno.com every probe passes, and D2 reports the toke
     // never as a pass — a green row for something that was never checked is worse than no row.
     assert.equal(rows['wav-host'].status, '–');
 
-    // §0 principle 3. The token is 'test-token' in the mock; the panel may prove it HAS one.
-    assert.ok(!rows.token.detail.includes('test-token'), `D2 leaked the token: ${rows.token.detail}`);
-    assert.match(rows.token.detail, /test-t…/);
-    assert.match(rows.token.detail, /10/); // its length, which is the only other safe fact
+    // §0 principle 3. The panel may prove it HAS a token: six characters and a length, no more.
+    const token = mock.lastToken();
+    assert.ok(!rows.token.detail.includes(token), `D2 leaked the token: ${rows.token.detail}`);
+    assert.ok(!rows.token.detail.includes(token.slice(0, 7)), `D2 shows too much: ${rows.token.detail}`);
+    assert.equal(rows.token.detail, `${token.length} chars, ${token.slice(0, 6)}…`);
 
     // D3 doubles as the CSP answer (§3.2): a reply that parses into billingShape means the
     // ISOLATED-world fetch went out and came back.
@@ -132,6 +133,10 @@ test('E-2: signed out, D2 says to sign in and the API probes report 401 rather t
     assert.equal(rows.workspaces.status, '✗');
 
     assert.match(await app.textContent('#doctor-summary'), /failed/i);
+
+    // The look for a token opened a tab of our own; finding nothing has to close it again.
+    const sunoPages = h.context.pages().filter(p => p.url().startsWith('https://suno.com'));
+    assert.equal(sunoPages.length, 1);
   } finally {
     await h.close();
   }

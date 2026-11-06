@@ -82,29 +82,44 @@ test('suno-client.mjs names only suno.com, and only as a tab to find or open', (
 
 // §3.2. Two content scripts, one per world, on suno.com only. A third entry, a wider
 // `matches`, or a world flipped to MAIN would each change what the extension can touch
-// without changing a single line of the permission arrays above.
+// without changing a single line of the permission arrays above. cs-main has to be at
+// document_start: any later and the app's first signed requests have already gone past it.
 test('manifest: exactly two content scripts, suno.com only, one MAIN + one ISOLATED', () => {
   const cs = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')).content_scripts;
   assert.equal(cs.length, 2);
   for (const e of cs) {
     assert.deepEqual(e.matches, ['https://suno.com/*']);
-    assert.equal(e.run_at, 'document_idle');
     assert.equal(e.js.length, 1);
   }
-  assert.deepEqual(cs.map(e => [e.js[0], e.world]), [['cs-main.js', 'MAIN'], ['cs-bridge.js', 'ISOLATED']]);
+  assert.deepEqual(cs.map(e => [e.js[0], e.world, e.run_at]),
+    [['cs-main.js', 'MAIN', 'document_start'], ['cs-bridge.js', 'ISOLATED', 'document_idle']]);
 });
 
 // Content scripts are classic scripts (MV3 has no module content script), so an `import` is a
 // runtime syntax error that no test but this one would catch. The size cap and the console ban
-// are policy, not style: this is the code that touches the Clerk token, so it must stay small
+// are policy, not style: this is the code that touches the session token, so it must stay small
 // enough to read in one sitting and must never print what it is holding (§0 principle 3).
+// cs-main gets a larger cap because watching fetch and XHR in every header shape takes more lines
+// than asking a session object did; the cap is still one sitting's reading.
+const CONTENT_SCRIPT_MAX_LINES = { 'cs-main.js': 130, 'cs-bridge.js': 80 };
 test('content scripts stay small, classic, and silent about the token', () => {
-  for (const f of ['cs-main.js', 'cs-bridge.js']) {
+  for (const [f, max] of Object.entries(CONTENT_SCRIPT_MAX_LINES)) {
     const src = fs.readFileSync('extension/' + f, 'utf8');
-    assert.ok(src.split('\n').length < 80, `${f} is ${src.split('\n').length} lines`);
+    assert.ok(src.split('\n').length < max, `${f} is ${src.split('\n').length} lines`);
     assert.ok(!/\bimport\s/.test(src) && !/\brequire\(/.test(src), `${f} must be a classic script`);
     assert.ok(!/console\.log\(/.test(src), `${f} must not log`);
   }
+});
+
+// §0 principle 3, for the one file that holds the token at rest. These words are banned outright,
+// comments included, because the rule is that the token goes nowhere: a test that had to tell
+// "writes it" from "mentions it" would be a test somebody could talk their way past.
+test('cs-main keeps the token in a closure: no logging, no storage, nothing on the DOM or window', () => {
+  const src = fs.readFileSync('extension/cs-main.js', 'utf8');
+  for (const banned of ['console.', 'localStorage', 'sessionStorage', 'indexedDB', 'chrome.storage', 'document.', 'cookie']) {
+    assert.ok(!src.includes(banned), `cs-main.js mentions ${banned}`);
+  }
+  assert.equal(src.match(/window\.\w+\s*=[^=]/g), null, 'nothing is assigned onto window');
 });
 
 // U-21. The checks in build-extension.mjs are the same promises as the tests above, but

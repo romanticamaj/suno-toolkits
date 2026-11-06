@@ -30,8 +30,9 @@ const CLIENT_PATH = path.join(HERE, '..', 'extension', 'src', 'app', 'suno-clien
  * does not either — only the *other* end going away does, which `drop()` models.
  */
 class FakePort {
-  constructor(handler) {
+  constructor(handler, tabId) {
     this.handler = handler;
+    this.tabId = tabId;
     this.sent = [];
     this.connected = true;
     this._msg = [];
@@ -70,29 +71,47 @@ const later = (port, body) => setTimeout(() => port.emit(body), 0);
 
 /** The default bridge: answers ping, answers token, answers api with an echo of the path. */
 function defaultHandler(msg, port) {
-  if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+  if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
   if (msg.op === 'token') return later(port, { id: msg.id, token: 'test-token' });
   if (msg.op === 'api') return later(port, { id: msg.id, result: { echo: msg.path } });
 }
 
-function makeChrome({ tabs = [{ id: 7, url: 'https://suno.com/create' }], handler = defaultHandler, state = {} } = {}) {
-  const calls = { query: [], create: [], update: [], connect: [], remove: [] };
+function makeChrome({ tabs: initial = [{ id: 7, url: 'https://suno.com/create' }], handler = defaultHandler, state = {} } = {}) {
+  const tabs = [...initial];
+  const calls = { query: [], create: [], update: [], connect: [], remove: [], reload: [] };
   const ports = [];
+  // Navigating a tab takes its content script with it, so whatever was connected to it drops —
+  // and that is the only way the client can learn the old document is really gone.
+  const dropPortsOf = (id) => { for (const p of ports) if (p.tabId === id) p.drop(); };
+  const created = new Set();
+  const fake = { nextTabId: 99 };
   const chrome = {
     tabs: {
       async query(q) {
         calls.query.push(q);
-        return state.noTabs ? [] : tabs;
+        // `noTabs` means the USER has none open; a tab the client created itself is still there.
+        return state.noTabs ? tabs.filter((t) => created.has(t.id)) : tabs;
+      },
+      async get(id) {
+        const tab = tabs.find((t) => t.id === id);
+        if (!tab) throw new Error(`No tab with id: ${id}`);
+        return tab;
+      },
+      async reload(id) {
+        calls.reload.push(id);
+        dropPortsOf(id);
       },
       async create(opts) {
         calls.create.push(opts);
         if (state.createFails) throw new Error('Chrome refused to create a tab');
-        const tab = { id: 99, ...opts };
+        const tab = { id: fake.nextTabId, ...opts };
+        created.add(tab.id);
         tabs.push(tab);
         return tab;
       },
       async update(id, props) {
         calls.update.push([id, props]);
+        if (props.url) dropPortsOf(id);
         return { id, ...props };
       },
       async remove(id) {
@@ -103,13 +122,16 @@ function makeChrome({ tabs = [{ id: 7, url: 'https://suno.com/create' }], handle
       },
       connect(id, info) {
         calls.connect.push([id, info]);
-        const p = new FakePort(handler);
+        const p = new FakePort(handler, id);
         ports.push(p);
         return p;
       },
     },
   };
-  return { chrome, calls, ports, state };
+  return {
+    chrome, calls, ports, state,
+    set nextTabId(id) { fake.nextTabId = id; },
+  };
 }
 
 /**
@@ -119,15 +141,18 @@ function makeChrome({ tabs = [{ id: 7, url: 'https://suno.com/create' }], handle
  */
 function makeSleep() {
   const calls = [];
-  return { calls, sleep: async (ms) => { calls.push(ms); await new Promise((r) => setTimeout(r, 0)); } };
+  // `slow.on` stands in for real time passing, for the one race a zero-length wait always loses.
+  const slow = { on: false };
+  return { calls, slow, sleep: async (ms) => { calls.push(ms); await new Promise((r) => setTimeout(r, slow.on ? 20 : 0)); } };
 }
 
-const connected = (over = {}) => {
+const connected = ({ now, ...over } = {}) => {
   const h = makeChrome(over);
-  const { calls: sleeps, sleep } = makeSleep();
+  const { calls: sleeps, slow, sleep } = makeSleep();
   const logs = [];
-  const client = new SunoClient({ chrome: h.chrome, sleep, log: (m) => logs.push(m) });
-  return { ...h, sleeps, logs, client };
+  const client = new SunoClient({ chrome: h.chrome, sleep, log: (m) => logs.push(m), ...(now ? { now } : {}) });
+  // Object.assign, not spread: the fake's `nextTabId` setter has to stay a setter.
+  return Object.assign(h, { sleeps, slowSleep: slow, logs, client });
 };
 
 // ───────────────────────────────────────── (a) find or open the suno.com tab
@@ -194,10 +219,12 @@ test('a tab this client opened is closed again when its bridge never answers, so
 test('a suno.com tab the USER had open is left alone when its bridge never answers', async () => {
   // The mirror of the rule above, and the more important half: closing a tab the user opened
   // would throw away whatever they had on screen because our content script was not injected.
+  // 99 is the client's OWN attempt at a tab; 7, the user's, must come through all of this untouched.
   const silent = (msg, port) => { if (msg.op !== 'ping') return defaultHandler(msg, port); };
   const h = connected({ handler: silent });
   await assert.rejects(() => h.client.connect(), (e) => e.code === 'no-bridge');
-  assert.deepEqual(h.calls.remove, []);
+  assert.deepEqual(h.calls.remove, [99]);
+  assert.deepEqual(h.calls.reload, []);
 });
 
 // ─────────────────────────────────────────────── (b) id correlation under load
@@ -207,7 +234,7 @@ test('three concurrent api calls answered out of order each get their own result
   // by id would hand one clip another clip's download url, and nothing would look broken.
   const seen = [];
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     seen.push(msg);
     if (seen.length === 3) {
       for (const m of [...seen].reverse()) port.emit({ id: m.id, result: { echo: m.path } });
@@ -225,7 +252,7 @@ test('three concurrent api calls answered out of order each get their own result
 test('apiRetry rides out two 429s with the documented 2s/4s backoff instead of failing the clip', async () => {
   let n = 0;
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     n++;
     later(port, { id: msg.id, result: n <= 2 ? { __error: 429, body: 'slow down' } : { ok: true } });
   };
@@ -254,7 +281,7 @@ test('calls in flight when the port drops reject with code disconnected rather t
   // A hung promise is worse than an error here: the download engine would sit on a worker slot
   // for the rest of the run with nothing to show the user.
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     // api: never answers.
   };
   const h = connected({ handler });
@@ -277,7 +304,7 @@ test('when the reconnect also fails the error is code disconnected, not a second
 
 test('token throws code not-logged-in so the UI can say "sign in" instead of "Suno is down"', async () => {
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     if (msg.op === 'token') return later(port, { id: msg.id, error: 'no-token' });
   };
   const h = connected({ handler });
@@ -287,7 +314,7 @@ test('token throws code not-logged-in so the UI can say "sign in" instead of "Su
 
 test('api returns the bridge 401/no-token shape verbatim — deciding what it means is the caller\'s job', async () => {
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     if (msg.op === 'api') return later(port, { id: msg.id, result: { __error: 401, body: 'no-token' } });
   };
   const h = connected({ handler });
@@ -329,6 +356,7 @@ test('close drops the port but never the tab — the suno.com tab belongs to the
   await h.client.close();
   assert.equal(h.ports.at(-1).connected, false);
   assert.equal(h.calls.create.length, 0);
+  assert.deepEqual(h.calls.remove, []);
 });
 
 // ────────────────────────────────── structural: injected chrome, one import
@@ -362,13 +390,13 @@ test('openSunoTab returns null instead of throwing when Chrome refuses, so a cli
 
 // ───────────────────────────── (h) an expired token is one retry, not a dead run
 
-test('apiRetry asks a second time after a 401, because the bridge mints a fresh token per call (I-17)', async () => {
-  // Clerk tokens expire in about a minute and the bridge never caches one, so a 401 in the middle
-  // of a long batch is far more often "that token aged out between the two calls" than "signed
-  // out". Retrying once costs one round trip; not retrying costs the rest of the run.
+test('apiRetry asks a second time after a 401, because the page may already hold a newer token (I-17)', async () => {
+  // The page signs its own requests with a token that rotates and the bridge takes the newest one
+  // on every call, so a 401 in the middle of a long batch is far more often "that token aged out"
+  // than "signed out". Retrying once costs one round trip; not retrying costs the rest of the run.
   let n = 0;
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     n++;
     later(port, { id: msg.id, result: n === 1 ? { __error: 401, body: 'no-token' } : { ok: true } });
   };
@@ -384,7 +412,7 @@ test('apiRetry asks a second time after a 401, because the bridge mints a fresh 
 test('a second 401 is handed back verbatim — only the caller knows whether that means "sign in"', async () => {
   let n = 0;
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     n++;
     later(port, { id: msg.id, result: { __error: 401, body: 'no-token' } });
   };
@@ -402,7 +430,7 @@ test('a second 401 drops the port, so the next call goes looking for the suno.co
   // Dropping it costs one re-query and is the only thing that lets a resume actually reconnect.
   let n = 0;
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken: true });
     n++;
     later(port, { id: msg.id, result: n <= 2 ? { __error: 401, body: 'no-token' } : { ok: true } });
   };
@@ -423,11 +451,382 @@ test('bridgeVersion reports the version the content script answered with, not th
   // The two differ exactly when the suno.com tab is still running the previous build's content
   // script after an extension update — the failure that looks like "Suno changed something".
   const handler = (msg, port) => {
-    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.0.9' });
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.0.9', hasToken: true });
     if (msg.op === 'api') return later(port, { id: msg.id, result: {} });
   };
   const h = connected({ handler });
   assert.equal(h.client.bridgeVersion, null, 'nothing is known before the first ping');
   await h.client.connect();
   assert.equal(h.client.bridgeVersion, '0.0.9');
+});
+
+// ───────────────────────────── (j) getting a token out of a real suno.com
+//
+// Suno's build no longer exposes the session on the page, so a token exists only once the page has
+// made an authenticated request of its own, and only in a page whose content script was there to
+// see it. Everything below is what follows from that. Tab 7 is always the USER's; 99 is the
+// client's own.
+
+const USER_TAB = 7;
+const OWN_TAB = 99;
+
+// Every attempt on a tab costs one 500 ms step, whichever way it ends, so ports opened IS the clock.
+// (Summing the fake sleep would count each ping's timeout timer as well, which real time does not:
+// that timer runs alongside the ping rather than after it.)
+const STEP = 500;
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/** Ping replies per tab: absent never answers, 'tokenless' answers without one, 'token' with. */
+function bridgeOf(state) {
+  return (msg, port) => {
+    const mode = state[port.tabId];
+    if (!mode) return;
+    const hasToken = mode === 'token';
+    if (msg.op === 'ping') return later(port, { id: msg.id, ok: true, version: '0.1.0', hasToken });
+    if (msg.op === 'token') return later(port, hasToken ? { id: msg.id, token: 'test-token' } : { id: msg.id, error: 'no-token' });
+    if (msg.op === 'api') {
+      return later(port, { id: msg.id, result: hasToken ? { from: port.tabId, path: msg.path } : { __error: 401, body: 'no-token' } });
+    }
+  };
+}
+
+/** The user's tab was not reloaded, not navigated and not closed. */
+function assertUserTabUntouched(h) {
+  assert.ok(!h.calls.reload.includes(USER_TAB), 'the user tab was reloaded');
+  assert.ok(!h.calls.remove.includes(USER_TAB), 'the user tab was closed');
+  assert.ok(!h.calls.update.some(([id, props]) => id === USER_TAB && props.url), 'the user tab was navigated');
+}
+
+test('a tab opened before the extension loaded has no content script, so the client uses its own tab and leaves that one alone', async () => {
+  // The first thing that happens after installing: suno.com is already open, signed in, and our
+  // scripts were never injected into it. Reloading it would fix that and lose what the user typed.
+  const h = connected({ handler: bridgeOf({ [OWN_TAB]: 'token' }) });
+  await h.client.connect();
+  assert.equal(h.client.tabId, OWN_TAB);
+  assert.deepEqual(h.calls.create, [{ url: 'https://suno.com/create', active: false }]);
+  assert.deepEqual(h.calls.update[0], [OWN_TAB, { autoDiscardable: false }], 'pinned against Memory Saver');
+  assert.equal(await h.client.token(), 'test-token');
+  assertUserTabUntouched(h);
+});
+
+test('a user tab is given about three seconds, then the client stops waiting on it', async () => {
+  const h = connected({ handler: bridgeOf({ [USER_TAB]: 'tokenless', [OWN_TAB]: 'token' }) });
+  let waited = null;
+  const create = h.chrome.tabs.create;
+  h.chrome.tabs.create = async (o) => {
+    waited = h.calls.connect.length * STEP;
+    return create(o);
+  };
+  await h.client.connect();
+  assert.equal(h.client.tabId, OWN_TAB);
+  assert.ok(waited >= 2000 && waited <= 3500, `waited ${waited} ms`);
+  assertUserTabUntouched(h);
+});
+
+test('a token that shows up during that wait is used, and no tab is opened', async () => {
+  // A page that has just loaded is about to sign its first request. Opening a second tab because
+  // we asked a moment too early would be a surprise tab for no reason.
+  const bridges = { [USER_TAB]: 'tokenless' };
+  const h = connected({ handler: bridgeOf(bridges) });
+  setTimeout(() => { bridges[USER_TAB] = 'token'; }, 3);
+  await h.client.connect();
+  assert.equal(h.client.tabId, USER_TAB);
+  assert.equal(h.calls.create.length, 0);
+});
+
+test('a signed-out session keeps its meaning: connect succeeds, token says not-logged-in, api says 401 no-token, and our tab is closed', async () => {
+  const h = connected({ handler: bridgeOf({ [USER_TAB]: 'tokenless', [OWN_TAB]: 'tokenless' }) });
+  await h.client.connect();
+  assert.deepEqual(h.calls.remove, [OWN_TAB], 'no litter: the tab we opened to look is closed again');
+  assert.equal(h.client.tabId, USER_TAB, 'the tab that did answer is the one Doctor reports');
+  assert.equal(h.client.bridgeVersion, '0.1.0');
+  await assert.rejects(() => h.client.token(), (e) => e.code === 'not-logged-in');
+  assert.deepEqual(await h.client.api('/api/billing/info/'), { __error: 401, body: 'no-token' });
+  assert.equal(h.calls.create.length, 1, 'asking twice more must not open two more tabs');
+  assertUserTabUntouched(h);
+});
+
+test('signed out with no suno.com tab at all ends the same way, with nothing left open', async () => {
+  const h = connected({ handler: bridgeOf({ [OWN_TAB]: 'tokenless' }), state: { noTabs: true } });
+  await h.client.connect();
+  assert.deepEqual(h.calls.remove, [OWN_TAB]);
+  assert.equal(h.client.tabId, null);
+  await assert.rejects(() => h.client.token(), (e) => e.code === 'not-logged-in');
+});
+
+test('the signed-out verdict arrives in under twenty seconds, not the forty the old ping loop could take', async () => {
+  // The whole budget, in the only clock this test has: every wait goes through the injected sleep.
+  for (const bridges of [{ [USER_TAB]: 'tokenless', [OWN_TAB]: 'tokenless' }, {}]) {
+    const h = connected({ handler: bridgeOf(bridges) });
+    await h.client.connect().catch((e) => assert.equal(e.code, 'no-bridge'));
+    const ms = h.calls.connect.length * STEP;
+    assert.ok(ms >= 10000 && ms <= 19000, `took ${ms} ms`);
+  }
+});
+
+test('a first load bounced to the marketing page gets a second load of /create, like settleLogin', async () => {
+  // Nothing authenticated is requested on the homepage, so "no token yet" there says nothing about
+  // the session. Reloading would only reload the homepage: it has to be sent back to /create.
+  const bridges = { [OWN_TAB]: 'tokenless' };
+  const h = connected({ handler: bridgeOf(bridges), state: { noTabs: true } });
+  const update = h.chrome.tabs.update;
+  h.chrome.tabs.update = async (id, props) => {
+    if (props.url) bridges[OWN_TAB] = 'token';
+    return update(id, props);
+  };
+  await h.client.connect();
+  assert.equal(h.client.tabId, OWN_TAB);
+  assert.deepEqual(h.calls.update.filter(([, p]) => p.url), [[OWN_TAB, { url: 'https://suno.com/create' }]]);
+  assert.deepEqual(h.calls.remove, []);
+});
+
+test('a tab that has not even answered yet is still loading, so it is not sent back to the start', async () => {
+  // Restarting a slow load at the nine-second mark is how a slow connection would never finish.
+  const h = connected({ handler: bridgeOf({}), state: { noTabs: true } });
+  await assert.rejects(() => h.client.connect(), (e) => e.code === 'no-bridge');
+  assert.deepEqual(h.calls.update.filter(([, p]) => p.url), []);
+});
+
+test('six calls landing on a lost port open one tab between them, not six', async () => {
+  const bridges = { [USER_TAB]: 'token', [OWN_TAB]: 'token' };
+  const h = connected({ handler: bridgeOf(bridges) });
+  await h.client.connect();
+  h.ports.at(-1).drop();
+  delete bridges[USER_TAB];
+  await Promise.all([1, 2, 3, 4, 5, 6].map((n) => h.client.api(`/api/${n}/`)));
+  assert.equal(h.calls.create.length, 1);
+});
+
+test('a port lost to our own tab is rebuilt on that tab rather than opening another', async () => {
+  const h = connected({ handler: bridgeOf({ [OWN_TAB]: 'token' }), state: { noTabs: true } });
+  await h.client.connect();
+  h.ports.at(-1).drop();
+  assert.deepEqual(await h.client.api('/api/x/'), { from: OWN_TAB, path: '/api/x/' });
+  assert.equal(h.calls.create.length, 1);
+});
+
+// ───────────────────────────── (k) a token that runs out in the middle of a batch
+
+/** Connected to OUR tab, with a fake reload that renews the token the way a real page load does. */
+async function onOwnTab(wrap = (base) => base) {
+  const bridges = { [OWN_TAB]: 'token' };
+  const h = connected({ handler: wrap(bridgeOf(bridges)), state: { noTabs: true } });
+  await h.client.connect();
+  const reload = h.chrome.tabs.reload;
+  h.chrome.tabs.reload = async (id) => {
+    await reload(id);
+    bridges[OWN_TAB] = 'token';
+  };
+  return { h, bridges };
+}
+
+test('an expired token on our own tab costs one reload, shared by every call that noticed', async () => {
+  const { h, bridges } = await onOwnTab();
+  bridges[OWN_TAB] = 'tokenless';
+  const out = await Promise.all(['/a/', '/b/', '/c/'].map((p) => h.client.apiRetry(p)));
+  assert.deepEqual(out.map((r) => r.path), ['/a/', '/b/', '/c/']);
+  assert.deepEqual(h.calls.reload, [OWN_TAB], 'three 401s, one reload');
+  assert.equal(h.calls.create.length, 1);
+});
+
+test('a 401 that was already on its way when the refresh finished does not reload again', async () => {
+  // The slow worker: its request left with the old token and its answer lands after the refresh.
+  // Reloading for it would cut off every call that had just recovered. Staged on a user tab, whose
+  // port survives the move, because a reload would have cut this call off instead of answering it.
+  const held = [];
+  const bridges = { [USER_TAB]: 'token', [OWN_TAB]: 'token' };
+  const base = bridgeOf(bridges);
+  const h = connected({
+    handler: (msg, port) => {
+      if (msg.op === 'api' && msg.path === '/slow/' && !held.length) return held.push({ msg, port });
+      return base(msg, port);
+    },
+  });
+  await h.client.connect();
+  const slow = h.client.apiRetry('/slow/');
+  await tick();
+  bridges[USER_TAB] = 'tokenless';
+  await h.client.apiRetry('/fast/');
+  assert.equal(h.client.tabId, OWN_TAB);
+  held[0].port.emit({ id: held[0].msg.id, result: { __error: 401, body: 'expired' } });
+  assert.deepEqual(await slow, { from: OWN_TAB, path: '/slow/' });
+  assert.deepEqual(h.calls.reload, [], 'our tab has a good token; nothing needed reloading');
+  assert.equal(h.calls.create.length, 1);
+});
+
+test('a GET in flight when our reload cuts the port is sent once more, so the run never reads it as a lost tab', async () => {
+  let n = 0;
+  const { h, bridges } = await onOwnTab((base) => (msg, port) => {
+    if (msg.op === 'api' && msg.path === '/poll/' && ++n === 1) return; // cut off mid-flight
+    return base(msg, port);
+  });
+  const poll = h.client.apiRetry('/poll/');
+  await tick();
+  bridges[OWN_TAB] = 'tokenless';
+  await h.client.apiRetry('/other/');
+  assert.deepEqual(await poll, { from: OWN_TAB, path: '/poll/' });
+  assert.equal(n, 2, 'exactly one resend');
+});
+
+test('a POST still in flight when our reload finally cuts the port is NOT resent: Suno may already have acted on it', async () => {
+  // convert_wav is a one-shot on the counted route. Sending it twice can spend the allowance twice,
+  // so this is the one call that has to report the cut and let the run stop as resumable.
+  let posts = 0;
+  const { h, bridges } = await onOwnTab((base) => (msg, port) => {
+    if (msg.op === 'api' && msg.path === '/convert/') { posts++; return; }
+    return base(msg, port);
+  });
+  const post = h.client.apiRetry('/convert/', { method: 'POST' });
+  post.catch(() => {});
+  await tick();
+  bridges[OWN_TAB] = 'tokenless';
+  await h.client.apiRetry('/other/');
+  await assert.rejects(() => post, (e) => e.code === 'disconnected');
+  assert.equal(posts, 1);
+});
+
+test('our reload waits for a POST in flight to finish first, so the cut above is the rare case', async () => {
+  const order = [];
+  const { h, bridges } = await onOwnTab((base) => (msg, port) => {
+    if (msg.op === 'api' && msg.path === '/convert/') {
+      return setTimeout(() => { order.push('post answered'); port.emit({ id: msg.id, result: {} }); }, 5);
+    }
+    return base(msg, port);
+  });
+  // The fake sleep is instant, which would make the settle window lose this race every time.
+  const reload = h.chrome.tabs.reload;
+  h.chrome.tabs.reload = async (id) => { order.push('reload'); return reload(id); };
+  const post = h.client.apiRetry('/convert/', { method: 'POST' });
+  await tick();
+  bridges[OWN_TAB] = 'tokenless';
+  h.slowSleep.on = true;
+  await h.client.apiRetry('/other/');
+  assert.deepEqual(await post, {});
+  assert.deepEqual(order, ['post answered', 'reload']);
+});
+
+test('an expired token on the USER tab opens our own tab and never reloads theirs', async () => {
+  // A long batch outlives a token, and their page may be sitting idle with nothing renewing it. It
+  // is still theirs: they may be half way through a lyric.
+  const bridges = { [USER_TAB]: 'token', [OWN_TAB]: 'token' };
+  const h = connected({ handler: bridgeOf(bridges) });
+  await h.client.connect();
+  bridges[USER_TAB] = 'tokenless';
+  assert.deepEqual(await h.client.apiRetry('/api/feed/'), { from: OWN_TAB, path: '/api/feed/' });
+  assert.equal(h.client.tabId, OWN_TAB);
+  assert.equal(h.calls.create.length, 1);
+  assertUserTabUntouched(h);
+});
+
+test('a 401 on a user tab that still holds a valid token is retried there, without opening anything', async () => {
+  let n = 0;
+  const base = bridgeOf({ [USER_TAB]: 'token' });
+  const h = connected({
+    handler: (msg, port) => {
+      if (msg.op === 'api' && ++n === 1) return later(port, { id: msg.id, result: { __error: 401, body: 'expired' } });
+      return base(msg, port);
+    },
+  });
+  await h.client.connect();
+  assert.deepEqual(await h.client.apiRetry('/api/feed/'), { from: USER_TAB, path: '/api/feed/' });
+  assert.equal(h.calls.create.length, 0);
+});
+
+test('calls still in flight on the user tab finish there when the client moves to its own tab', async () => {
+  // Moving is not a disconnect: the page is alive, so its answer is still coming, and calling it
+  // lost would stop the run over a request that was going to succeed.
+  const held = [];
+  const bridges = { [USER_TAB]: 'token', [OWN_TAB]: 'token' };
+  const base = bridgeOf(bridges);
+  const h = connected({
+    handler: (msg, port) => {
+      if (msg.op === 'api' && msg.path === '/slow/') return held.push({ msg, port });
+      return base(msg, port);
+    },
+  });
+  await h.client.connect();
+  const slow = h.client.apiRetry('/slow/');
+  await tick();
+  bridges[USER_TAB] = 'tokenless';
+  await h.client.apiRetry('/api/feed/');
+  assert.equal(h.client.tabId, OWN_TAB);
+  held[0].port.emit({ id: held[0].msg.id, result: { ok: true } });
+  assert.deepEqual(await slow, { ok: true });
+});
+
+test('a refresh that finds nobody signed in reports 401, closes our tab, and does not start over for every call', async () => {
+  // kickOff walks every clip: without a verdict, sixty 401s would each cost a fifteen-second tab.
+  const { h, bridges } = await onOwnTab();
+  bridges[OWN_TAB] = 'tokenless';
+  h.chrome.tabs.reload = async (id) => {
+    h.calls.reload.push(id);
+    for (const p of h.ports) if (p.tabId === id) p.drop();
+  };
+  assert.deepEqual(await h.client.apiRetry('/a/'), { __error: 401, body: 'no-token' });
+  assert.deepEqual(h.calls.remove, [OWN_TAB]);
+  for (const p of ['/b/', '/c/', '/d/']) assert.equal((await h.client.apiRetry(p)).__error, 401);
+  assert.equal(h.calls.create.length, 1);
+  assert.deepEqual(h.calls.reload, [OWN_TAB]);
+});
+
+test('after that verdict, signing in on a tab of their own is noticed on the next call', async () => {
+  // The Resume button: the page never reconnects by itself, so without this the run could not come
+  // back without reloading the app page.
+  const bridges = { [USER_TAB]: 'tokenless', [OWN_TAB]: 'tokenless' };
+  const h = connected({ handler: bridgeOf(bridges) });
+  await h.client.connect();
+  bridges[USER_TAB] = 'token';
+  assert.deepEqual(await h.client.apiRetry('/api/feed/'), { from: USER_TAB, path: '/api/feed/' });
+  assert.equal(h.calls.create.length, 1);
+});
+
+test('once the verdict is old the client looks properly again, opening its own tab', async () => {
+  let t = 1000;
+  const bridges = { [OWN_TAB]: 'tokenless' };
+  const h = connected({ handler: bridgeOf(bridges), state: { noTabs: true }, now: () => t });
+  await h.client.connect();
+  t += 60000;
+  bridges[OWN_TAB] = 'token';
+  assert.deepEqual(await h.client.apiRetry('/api/feed/'), { from: OWN_TAB, path: '/api/feed/' });
+  assert.equal(h.calls.create.length, 2);
+});
+
+test('a tab of ours the user has switched to is theirs now: it is neither reloaded nor closed', async () => {
+  const { h, bridges } = await onOwnTab();
+  (await h.chrome.tabs.get(OWN_TAB)).active = true;
+  bridges[OWN_TAB] = 'tokenless';
+  const create = h.chrome.tabs.create;
+  h.chrome.tabs.create = async (o) => {
+    h.nextTabId = 100;
+    bridges[100] = 'token';
+    return create(o);
+  };
+  assert.deepEqual(await h.client.apiRetry('/a/'), { from: 100, path: '/a/' });
+  assert.deepEqual(h.calls.reload, []);
+  assert.deepEqual(h.calls.remove, []);
+});
+
+test('a tab of ours the user has switched to counts as theirs on the next connect too', async () => {
+  // It holds a good token, so it is simply used; what must not happen is the search skipping it as
+  // "ours" and opening yet another tab beside the one they are looking at.
+  const { h } = await onOwnTab();
+  (await h.chrome.tabs.get(OWN_TAB)).active = true;
+  await h.client.connect();
+  assert.equal(h.client.tabId, OWN_TAB);
+  assert.equal(h.calls.create.length, 1);
+  h.ports.at(-1).drop();
+  await h.client.connect();
+  assert.deepEqual(h.calls.reload, []);
+});
+
+test('a reload that fails because our tab has gone falls back to finding a tab again', async () => {
+  const { h, bridges } = await onOwnTab();
+  bridges[OWN_TAB] = 'tokenless';
+  h.chrome.tabs.reload = async () => { throw new Error('No tab with id'); };
+  const create = h.chrome.tabs.create;
+  h.chrome.tabs.create = async (o) => {
+    bridges[OWN_TAB] = 'token';
+    return create(o);
+  };
+  assert.deepEqual(await h.client.apiRetry('/a/'), { from: OWN_TAB, path: '/a/' });
 });

@@ -321,8 +321,8 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
     // picked the COUNTED route with the allowance guard disabled as well.
     phase('billing');
     const bill = await client.apiRetry('/api/billing/info/');
-    // The client has already asked a second time with a fresh Clerk token by the time this is
-    // seen (suno-client.mjs apiRetry), so a 401 here is the session, not an expiry.
+    // The client has already renewed the token and asked a second time by the time this is seen
+    // (suno-client.mjs apiRetry), so a 401 here is the session, not an expiry.
     if (bill && bill.__error === 401) throw notSignedIn();
     const shape = billingShape(bill);
     if (!shape.ok) {

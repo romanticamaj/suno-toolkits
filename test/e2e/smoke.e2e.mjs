@@ -34,12 +34,14 @@ test('E-0: the unpacked extension loads, its SW starts, and the mocked suno.com 
     await app.goto(h.appUrl);
     assert.match(await app.title(), /WAV Exporter/);
 
-    // The mock has to replace the real suno.com, not merely sit next to it: the content scripts
-    // of Task 2.1 will read window.Clerk off exactly this page.
+    // The mock has to replace the real suno.com, not merely sit next to it, and it has to be no
+    // kinder than the real one: no session object on the page, only a signed request of its own.
     const suno = await h.context.newPage();
     await suno.goto('https://suno.com/create');
-    assert.equal(await suno.evaluate(() => typeof window.Clerk), 'object');
-    assert.equal(await suno.evaluate(() => window.Clerk.session.getToken()), 'test-token');
+    assert.equal(await suno.evaluate(() => typeof window.Clerk), 'undefined');
+    await suno.waitForLoadState('load');
+    const signed = mock.requests.find(r => r.path === '/api/mock/page-session');
+    assert.equal(signed?.headers.authorization, `Bearer ${mock.lastToken()}`);
 
     const billing = await suno.evaluate(
       () => fetch('https://studio-api-prod.suno.com/api/billing/info/').then(r => r.json()));
@@ -57,13 +59,14 @@ test('E-0: the unpacked extension loads, its SW starts, and the mocked suno.com 
   }
 });
 
-test('E-0: loggedIn:false serves a suno.com with no Clerk, so the signed-out path can be exercised', async () => {
+test('E-0: loggedIn:false serves a suno.com that signs nothing, so the signed-out path can be exercised', async () => {
   const h = await launchWithExtension();
   try {
-    await installMockSuno(h.context, { fixturesDir, loggedIn: false });
+    const mock = await installMockSuno(h.context, { fixturesDir, loggedIn: false });
     const suno = await h.context.newPage();
     await suno.goto('https://suno.com/create');
-    assert.equal(await suno.evaluate(() => typeof window.Clerk), 'undefined');
+    await suno.waitForLoadState('load');
+    assert.equal(mock.requests.some(r => r.headers.authorization), false);
   } finally {
     await h.close();
   }

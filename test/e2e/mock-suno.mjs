@@ -20,6 +20,26 @@ import { makeWav } from '../helpers/make-wav.mjs';
 export const studioReadyUrl = id => `https://suno-data-uploads.s3.amazonaws.com/wav/${id}.wav`;
 const STUDIO_READY_URL = studioReadyUrl;
 
+/** Where the mocked page sends its own signed request. Answered with `{}`; only the header matters. */
+const PAGE_REQUEST_PATH = '/api/mock/page-session';
+const PAGE_REQUEST_URL = `https://studio-api-prod.suno.com${PAGE_REQUEST_PATH}`;
+
+/** What a mocked `window.Clerk` answers, for the one branch that still looks for it. */
+export const CLERK_TOKEN = 'clerk-session-token';
+
+const base64url = (s) => Buffer.from(s).toString('base64url');
+
+/**
+ * A real JWT's shape with a fake signature: cs-main.js reads `exp` out of the payload and nothing
+ * checks the signature. `serial` makes each page load's token a different string, as a real renewal
+ * is, so a test can tell the old one from the new one.
+ */
+export const fakeJwt = ({ expiresIn = 3600, serial = 1 } = {}) => [
+  base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' })),
+  base64url(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + expiresIn, sid: `sess_${serial}` })),
+  'mock-signature',
+].join('.');
+
 /** Turn a behaviour shorthand into the (clipId, callCount) => response function used internally. */
 function behaviourFromSpec(spec) {
   if (typeof spec === 'function') return spec;
@@ -42,14 +62,37 @@ function behaviourFromSpec(spec) {
   throw new Error(`mock-suno: unknown studioBehaviour ${JSON.stringify(spec)}`);
 }
 
-function sunoHtml(loggedIn) {
-  // Minimal, but it must carry window.Clerk exactly where the MAIN-world content script of
-  // Task 2.1 looks for it; loggedIn:false leaves it undefined so the signed-out path is testable.
-  const clerk = loggedIn
-    ? '<script>window.Clerk = { session: { getToken: async () => "test-token" } };</script>'
+/**
+ * The page's own first authenticated request, written out in each shape the real app could use.
+ *
+ * This is the whole of what the extension depends on from Suno now, so the mock does what the real
+ * site does and nothing kinder: no session object, just a signed request from an inline script. It
+ * runs while the document is still being parsed, which is the point — a content script injected any
+ * later than document_start would miss it, exactly as it would miss the real app's.
+ */
+function pageRequestScript({ token, transport, headersForm }) {
+  const url = JSON.stringify(PAGE_REQUEST_URL);
+  const auth = JSON.stringify(`Bearer ${token}`);
+  if (transport === 'xhr') {
+    return `const x = new XMLHttpRequest(); x.open('GET', ${url}); x.setRequestHeader('Authorization', ${auth}); x.send();`;
+  }
+  const calls = {
+    object: `fetch(${url}, { headers: { Authorization: ${auth} } })`,
+    array: `fetch(${url}, { headers: [['authorization', ${auth}]] })`,
+    headers: `fetch(${url}, { headers: new Headers({ Authorization: ${auth} }) })`,
+    request: `fetch(new Request(${url}, { headers: { Authorization: ${auth} } }))`,
+  };
+  if (!calls[headersForm]) throw new Error(`mock-suno: unknown headersForm ${JSON.stringify(headersForm)}`);
+  return calls[headersForm];
+}
+
+function sunoHtml({ pageScript, clerk }) {
+  const session = clerk
+    ? `<script>window.Clerk = { session: { getToken: async () => ${JSON.stringify(CLERK_TOKEN)} } };</script>`
     : '';
+  const request = pageScript ? `<script>${pageScript}</script>` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Suno (mock)</title></head>`
-    + `<body><div id="__mock_suno">mock suno</div>${clerk}</body></html>`;
+    + `<body><div id="__mock_suno">mock suno</div>${session}${request}</body></html>`;
 }
 
 /**
@@ -63,10 +106,14 @@ function sunoHtml(loggedIn) {
  *   many times, every later listing reports each clip as `complete`. That is how a take that is
  *   still rendering can be made to finish DURING a run, which is the only way to exercise the
  *   engine's render wait (C5) without a 20-minute test.
- * @param {boolean} [o.loggedIn]        false serves a suno.com page with no window.Clerk
+ * @param {boolean} [o.loggedIn]        false serves a page that makes no signed request at all
+ * @param {'fetch'|'xhr'} [o.pageTransport]  how the page sends its signed request
+ * @param {'object'|'array'|'headers'|'request'} [o.headersForm]  the shape of fetch's headers
+ * @param {number} [o.tokenExpiresIn]   seconds the page's token has to live, for staging an expiry
+ * @param {boolean} [o.clerk]           also define window.Clerk, which the real site no longer does
  * @param {((n:number)=>object|null)} [o.billingBehaviour]  return `{ __http: 401 }` to fail the
- *   n-th billing read (1-based). That is how an expired Clerk token is staged: the bridge mints a
- *   fresh one on the retry, so a run that survives this is a run whose retry actually works.
+ *   n-th billing read (1-based). That is how a rejected token is staged: the client asks again, so
+ *   a run that survives this is a run whose retry actually works.
  * @param {((clip:object)=>void)|null} [o.clipPatch]  called for every clip in every listing,
  *   in place, before it is served. One fixture cannot carry a 200-character title as well as the
  *   ordinary ones — the naming tests read the same file — so the awkward shapes are staged here
@@ -79,13 +126,18 @@ function sunoHtml(loggedIn) {
  * @param {string|Function} [o.studioBehaviour]  'ready-after:N' | 'rate_limited-then-ready' | 'error' | 'http:403'
  * @returns {Promise<{requests: Array<{method:string,path:string,query:object,headers:object}>,
  *   setStudioBehaviour: (fn: (clipId: string, callCount: number) => object) => void,
- *   setLoggedIn: (on: boolean) => void}>}
+ *   setLoggedIn: (on: boolean) => void, setTokenExpiresIn: (seconds: number) => void,
+ *   lastToken: () => string|null}>}
  */
 export async function installMockSuno(context, {
   fixturesDir,
   wavSeconds = 2,
   completeAfterListCalls = null,
   loggedIn = true,
+  pageTransport = 'fetch',
+  headersForm = 'object',
+  tokenExpiresIn = 3600,
+  clerk = false,
   billingBehaviour = null,
   studioBehaviour = 'ready-after:1',
   truncateClips = [],
@@ -98,6 +150,9 @@ export async function installMockSuno(context, {
   // Mutable, so a test can sign the user in (or out) DURING a run. Signing in on another tab is
   // the normal way this happens, and the app's whole re-check path exists for it.
   let signedIn = loggedIn;
+  let expiresIn = tokenExpiresIn;
+  let serial = 0;
+  let lastToken = null;
   let behaviour = behaviourFromSpec(studioBehaviour);
   let truncated = new Set(truncateClips);
 
@@ -127,7 +182,14 @@ export async function installMockSuno(context, {
   await context.route('https://suno.com/**', async (route) => {
     const url = new URL(route.request().url());
     record(route.request(), url);
-    await route.fulfill({ status: 200, contentType: 'text/html', body: sunoHtml(signedIn) });
+    // A new token per page load, the way a real load would be handed the current one. Anything but
+    // a navigation (a favicon, a real page's script chunks) is not a load and mints nothing.
+    let pageScript = null;
+    if (signedIn && route.request().isNavigationRequest()) {
+      lastToken = fakeJwt({ expiresIn, serial: ++serial });
+      pageScript = pageRequestScript({ token: lastToken, transport: pageTransport, headersForm });
+    }
+    await route.fulfill({ status: 200, contentType: 'text/html', body: sunoHtml({ pageScript, clerk }) });
   });
 
   await context.route('https://studio-api-prod.suno.com/api/**', async (route) => {
@@ -136,6 +198,8 @@ export async function installMockSuno(context, {
     record(request, url);
     const p = url.pathname;
     const page = Number(url.searchParams.get('page') || '1');
+
+    if (p === PAGE_REQUEST_PATH) return json(route, {});
 
     if (p === '/api/billing/info/') {
       billingCalls += 1;
@@ -183,6 +247,9 @@ export async function installMockSuno(context, {
     return json(route, { detail: 'mock: unknown path' }, 404);
   });
 
+  // The API's other spelling. Answered so that a test of it never leaves the machine.
+  await context.route('https://studio-api.prod.suno.com/**', (route) => json(route, {}));
+
   await context.route('https://suno-data-uploads.s3.amazonaws.com/**', async (route) => {
     const url = new URL(route.request().url());
     record(route.request(), url);
@@ -199,6 +266,10 @@ export async function installMockSuno(context, {
     setStudioBehaviour(fn) { behaviour = behaviourFromSpec(fn); },
     /** Sign the mocked account in or out. Takes effect on the next suno.com page LOAD. */
     setLoggedIn(on) { signedIn = on; },
+    /** How long tokens minted by LATER page loads live. */
+    setTokenExpiresIn(seconds) { expiresIn = seconds; },
+    /** The token the most recent signed-in page load signed its request with. */
+    lastToken: () => lastToken,
     /** Which clips come back truncated from here on — `[]` heals them, which is what a retry needs. */
     setTruncateClips(ids) { truncated = new Set(ids); },
   };

@@ -44,9 +44,9 @@ const fakeChrome = ({ s3Origin = S3, granted = true, version = MANIFEST_VERSION 
  * A client shaped like SunoClient's public surface. `connect` either resolves or throws an error
  * carrying the same `code` the real one uses — that code is the whole of D1's vocabulary.
  */
-function fakeClient({ connectFails = null, bridgeVersion = MANIFEST_VERSION, token = 'clerk-token-abcdef-rest', api = null } = {}) {
+function fakeClient({ connectFails = null, tabId = 7, bridgeVersion = MANIFEST_VERSION, token = 'clerk-token-abcdef-rest', api = null } = {}) {
   return {
-    tabId: 7,
+    tabId,
     bridgeVersion,
     async connect() {
       if (connectFails) throw Object.assign(new Error(`connect failed: ${connectFails}`), { code: connectFails });
@@ -94,6 +94,17 @@ test('a healthy machine answers all seven probes in order, and the pending one i
 });
 
 // ───────────────────────────────────────────────────────────── D1 · the bridge
+
+test('signed out with our own tab already closed, D1 still passes and does not print "tab null"', async () => {
+  // The client looked in a tab of its own and closed it again on finding nobody signed in. A bridge
+  // did answer, so D1 is green, and D2 is the row that tells the user what is actually wrong.
+  const { results } = await runIt({ client: { tabId: null, token: null } });
+  const r = byId(results);
+  assert.equal(r['suno-tab'].ok, true);
+  assert.equal(r['suno-tab'].detail.includes('null'), false, r['suno-tab'].detail);
+  assert.equal(r.token.ok, false);
+  assert.equal(r.token.detail, en.doctor.detail.notLoggedIn);
+});
 
 test('a bridge that never answers skips D2–D4 rather than failing them, and opens no further tabs', async () => {
   const { results, allOk } = await runIt({ client: { connectFails: 'no-bridge' } });

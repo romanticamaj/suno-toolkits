@@ -25,11 +25,15 @@ only to Suno (the three hosts are listed under *Network connections* below).
 The extension works by acting on your behalf in your own browser, using the session you are
 already signed in with on suno.com.
 
-- A content script running on suno.com asks the page's own Clerk client for a session token
-  (`window.Clerk.session.getToken()`).
-- The token is requested **again for every single API call**. It is held in memory only for the
-  duration of that call. It is never written to `chrome.storage`, never written to IndexedDB,
-  never written to a file, and never logged to the console.
+- A content script running on suno.com observes the requests Suno's own page sends to Suno's API,
+  and reads the session token those requests carry in their `Authorization` header. It looks at
+  the destination of the page's requests only to recognise those; it does not read their content,
+  and it does not change them.
+- The token is **kept only in that page's memory**, for as long as the page is open. For each API
+  call it is read from there and attached to that call, and the extension's own page receives it
+  only momentarily, to confirm that one exists. It is never written to `chrome.storage`, never
+  written to IndexedDB, never written to a file, never logged to the console, and never sent
+  anywhere other than Suno.
 - Calls are issued from inside the suno.com page, so they carry the same origin and the same
   headers as Suno's own web app.
 
@@ -48,7 +52,9 @@ and it does not read anyone else's content.
 ## A suno.com tab
 
 To make those calls the extension needs a suno.com page to run in. It uses a suno.com tab you
-already have open, or opens one itself. You can close that tab once an export has finished.
+already have open, or opens one itself in the background. It never reloads or closes a tab you
+opened; if the session token in your tab is missing or has expired, it opens its own tab instead,
+and only that tab is ever reloaded. You can close it once an export has finished.
 
 ## What is stored on your computer
 
@@ -151,10 +157,12 @@ https://github.com/romanticamaj/suno-toolkits/issues 開 issue，這是本擴充
 
 擴充功能是在你自己的瀏覽器裡，用你已經登入的 suno.com session 代你操作。
 
-- 在 suno.com 上執行的 content script 向頁面自己的 Clerk 取得 session token
-  （`window.Clerk.session.getToken()`）。
-- **每一次 API 呼叫都重新取得一次 token**，只在該次呼叫期間存在於記憶體中。不會寫進
-  `chrome.storage`、不會寫進 IndexedDB、不會寫成檔案，也不會輸出到 console。
+- 在 suno.com 上執行的 content script 會在頁面內觀察 Suno 自己的頁面送往 Suno API 的請求，讀取
+  這些請求的 `Authorization` 標頭所帶的 session token。它只看頁面請求的目的地以辨認這些請求，
+  不讀取請求內容，也不修改請求。
+- token **只保留在該頁面的記憶體中**，頁面開著時才存在。每次 API 呼叫時從那裡讀出、附在該次呼叫
+  上；擴充功能自己的頁面只會短暫收到它，用來確認 token 存在。不會寫進 `chrome.storage`、不會寫進
+  IndexedDB、不會寫成檔案、不會輸出到 console，也不會送往 Suno 以外的地方。
 - 請求是從 suno.com 頁面內發出的，因此帶的來源與標頭與 Suno 官方網頁前端相同。
 
 token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
@@ -169,8 +177,9 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 
 ## 一個 suno.com 分頁
 
-為了發出上述呼叫，擴充功能需要一個 suno.com 頁面。它會使用你已經開著的 suno.com 分頁，或自己開一
-個。匯出結束後你可以把它關掉。
+為了發出上述呼叫，擴充功能需要一個 suno.com 頁面。它會使用你已經開著的 suno.com 分頁，或在背景自己
+開一個。它絕不會重新載入或關閉你開的分頁；你的分頁沒有 session token 或 token 已過期時，它會改開自己
+的分頁，而且只會重新載入那一個。匯出結束後你可以把它關掉。
 
 ## 存在你電腦上的東西
 

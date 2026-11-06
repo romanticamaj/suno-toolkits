@@ -75,7 +75,7 @@
 | I-14 | 結果檔 key 對等 + sidecar 原樣 | 與去識別化 sample 比對 | 3.5 / C16, C17 |
 | I-15 | 檔名被檔案系統拒絕 | 該 clip failed 不重試，其他 ok | 5.4 |
 | I-16 | 每次重試都重新取 URL（fake client 記錄 studio poll 次數 ≥ attempts） | signed URL 1 h TTL | C12 |
-| I-17 | 401 一次後重取 token 成功 | Clerk 60 s 換 token | 5.1 |
+| I-17 | 401 一次後重取 token 成功 | token 過期（TTL 3600 s） | 5.1 |
 
 ## 3. E2E（E）— `test/e2e/*.e2e.mjs`
 

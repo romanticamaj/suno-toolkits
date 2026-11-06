@@ -6,9 +6,9 @@
  *     exactly the C18 header set, issued from a suno.com page so the Origin is suno.com. The
  *     header assertions below read the mock's recorded request, not our own source.
  *   - principle 3 (token never leaves the machine, never hits storage or a log): the token is
- *     fetched fresh per call in the MAIN world and handed over window.postMessage. What this
- *     test can pin is the observable half — a signed-out page yields `no-token` rather than a
- *     stale cached token.
+ *     read off the page's own signed requests in the MAIN world and handed over window.postMessage.
+ *     What this test can pin is the observable half — a signed-out page yields `no-token` rather
+ *     than a stale or fabricated one.
  *
  * It also answers V-E2E-1, left open by the E-0 smoke: does context.route() intercept a fetch
  * issued from a content script's ISOLATED world, or only page traffic? Case 3 is the answer.
@@ -22,7 +22,7 @@ import { installMockSuno } from './mock-suno.mjs';
 
 const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', import.meta.url)));
 
-/** Open the mocked suno.com and give document_idle content scripts a moment to attach. */
+/** Open the mocked suno.com and let its load finish, so cs-bridge (document_idle) is listening. */
 async function openSuno(h) {
   const suno = await h.context.newPage();
   await suno.goto('https://suno.com/create');
@@ -88,10 +88,11 @@ test('E-1: ping/token/api over the bridge, with the C18 headers the official fro
     console.error(`[E-1] tab discovery method that worked: ${found.method}`);
 
     // 1. ping — proves the port is up and reports the manifest version the app can show.
-    assert.deepEqual(await ask(app, found.tabId, { id: 1, op: 'ping' }), { id: 1, ok: true, version: '0.1.0' });
+    // hasToken is how the client chooses a tab, and it must be the boolean and never the string.
+    assert.deepEqual(await ask(app, found.tabId, { id: 1, op: 'ping' }), { id: 1, ok: true, version: '0.1.0', hasToken: true });
 
-    // 2. token — comes from the MAIN world's window.Clerk, not from anything we stored.
-    assert.deepEqual(await ask(app, found.tabId, { id: 2, op: 'token' }), { id: 2, token: 'test-token' });
+    // 2. token — the one the page signed its own request with, not anything we stored.
+    assert.deepEqual(await ask(app, found.tabId, { id: 2, op: 'token' }), { id: 2, token: mock.lastToken() });
 
     // 3. api — the V-E2E-1 answer *and* the §0 principle-1 check in one case.
     const res = await ask(app, found.tabId, { id: 3, op: 'api', path: '/api/billing/info/' });
@@ -101,7 +102,7 @@ test('E-1: ping/token/api over the bridge, with the C18 headers the official fro
 
     const hit = mock.requests.filter(r => r.path === '/api/billing/info/').pop();
     assert.ok(hit, 'the ISOLATED-world fetch was not intercepted by context.route (V-E2E-1 = no)');
-    assert.equal(hit.headers.authorization, 'Bearer test-token');
+    assert.equal(hit.headers.authorization, `Bearer ${mock.lastToken()}`);
     assert.equal(hit.headers['device-id'], '00000000-0000-4000-8000-000000000001');
     assert.equal(hit.headers.accept, '*/*');
     assert.equal(hit.headers['content-type'], 'application/json');
@@ -132,9 +133,10 @@ test('E-1: a signed-out suno.com yields no-token rather than a stale or fabricat
     await app.goto(h.appUrl);
     const { tabId } = await findBridgeTab(app);
 
-    // No window.Clerk means cs-main answers immediately with an error, so this must NOT sit out
+    // Nothing signed means cs-main answers immediately with an error, so this must NOT sit out
     // the 8 s token timeout; a 4 s budget here fails loudly if the error path regresses to one.
     assert.deepEqual(await ask(app, tabId, { id: 1, op: 'token' }, { timeoutMs: 4000 }), { id: 1, error: 'no-token' });
+    assert.deepEqual(await ask(app, tabId, { id: 3, op: 'ping' }, { timeoutMs: 4000 }), { id: 3, ok: true, version: '0.1.0', hasToken: false });
 
     // The api op has to distinguish "not signed in" from a real 4xx, so SunoClient can tell the
     // user to log in instead of reporting a Suno outage.

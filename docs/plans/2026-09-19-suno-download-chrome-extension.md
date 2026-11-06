@@ -6,7 +6,7 @@
 
 **Goal:** 把 `skills/suno-download/scripts/download.mjs`（Node + Playwright）的能力做成一個可上架 Chrome Web Store 的 Manifest V3 extension：使用者在自己已登入的 Chrome 裡，選一個 Suno workspace、選一個本機資料夾，extension 把每首歌的 lossless WAV 與完整 metadata sidecar JSON 落地，並做與 Node 版相同的驗證（大小 vs. 時長、RIFF header、WAV 內嵌 clip id）。
 
-**Architecture:** 下載引擎跑在一個 **extension 自己的分頁**（`app.html`），不跑在 service worker 裡（避開 MV3 的 30 秒閒置終止與 5 分鐘單一請求上限）。Suno API 呼叫透過 suno.com 分頁上的 content script 代理（MAIN world 取 Clerk token，ISOLATED world 發 fetch），所以 extension 對 studio-api 不需要 host permission，Origin 也與 Suno 官方前端一致。檔案用 **File System Access API** 直接寫進使用者選的資料夾，可讀回驗證、可續傳。純邏輯（檔名、選取、驗證判斷、狀態機）與 Node 版共用同一份原始碼。
+**Architecture:** 下載引擎跑在一個 **extension 自己的分頁**（`app.html`），不跑在 service worker 裡（避開 MV3 的 30 秒閒置終止與 5 分鐘單一請求上限）。Suno API 呼叫透過 suno.com 分頁上的 content script 代理（MAIN world 取 session token，ISOLATED world 發 fetch），所以 extension 對 studio-api 不需要 host permission，Origin 也與 Suno 官方前端一致。檔案用 **File System Access API** 直接寫進使用者選的資料夾，可讀回驗證、可續傳。純邏輯（檔名、選取、驗證判斷、狀態機）與 Node 版共用同一份原始碼。
 
 **Tech Stack:** Manifest V3、原生 ES modules（零 bundler）、File System Access API、`chrome.storage.local`、`node:test`（單元／整合）、Playwright `channel: 'chromium'`（E2E）。不新增任何 runtime 依賴。
 
@@ -78,7 +78,7 @@
 | C15 | 配額 tripwire | Studio route 且非 force：第 1、5 個檔案落地後重讀 billing；`used` 增加 → 設 `tripped`，其餘 worker 不再嘗試並記 `skippedByTripwire`（346–376） | 相同，且 extension 永遠視為非 force（§0 原則 2） |
 | C16 | sidecar | `{file}.json` = `/api/project/{id}` 回的 clip 物件原樣 `JSON.stringify(_, null, 2)`（599–601） | 相同 |
 | C17 | 結果檔 | `_download_result.json`：`{ workspace, projectId, outDir, wavRoute, downloadUsage:{before,after}, stoppedByQuotaTripwire, selected, ok, skipped, failed, at, clips:[{id,title,variant,file,duration,ok,size?,error?,skipped?,attempts?,skippedByTripwire?}] }`（605–633） | 完全相同 key，`outDir` 填資料夾 handle 的 `name`（拿不到絕對路徑），額外加 `client: "extension@<version>"` |
-| C18 | 認證 header | `authorization: Bearer <Clerk token>`、`browser-token: {"token": btoa({"timestamp": now})}`、`device-id: 00000000-0000-4000-8000-000000000001`、`accept: */*`、`content-type: application/json`。`origin`/`referer` 是 forbidden header，瀏覽器本來就忽略（session.mjs 139–153） | content script 代理設定相同 header，不設 origin/referer |
+| C18 | 認證 header | `authorization: Bearer <session token>`、`browser-token: {"token": btoa({"timestamp": now})}`、`device-id: 00000000-0000-4000-8000-000000000001`、`accept: */*`、`content-type: application/json`。`origin`/`referer` 是 forbidden header，瀏覽器本來就忽略（session.mjs 139–153） | content script 代理設定相同 header，不設 origin/referer |
 | C19 | dry run | 列出 `status / duration / file.wav`，不轉檔不下載，不寫結果檔（242–248） | 「預覽」按鈕：同樣輸出到 UI 表格，不寫任何檔 |
 | C20 | 不並行執行 | 同一 profile 鎖定（SKILL.md） | 同一時間只允許一個 job（`chrome.storage.local` 的 `activeJob` 旗標） |
 
@@ -95,14 +95,14 @@
 - **代價：** 使用者關掉 app 分頁 = 停止。對策：狀態每個 clip 更新一次寫進 `chrome.storage.local`，重開分頁偵測未完成 job 並提供「續傳」，續傳時逐檔讀回驗證（C7），所以中斷永遠安全。
 
 ### 3.2 Suno API 認證：content script 代理，不是 extension 直接打
-- **選了：** manifest `content_scripts` 兩支，皆 `matches: ["https://suno.com/*"]`、`run_at: "document_idle"`：
-  - `cs-main.js`（`world: "MAIN"`）：唯一工作是回應 `window.postMessage` 的 `{__sunoWav:'req', op:'token', id}`，呼叫 `window.Clerk.session.getToken()`，回 `{__sunoWav:'res', id, token|error}`。
-  - `cs-bridge.js`（ISOLATED）：接受 app 分頁的 `chrome.tabs.connect(tabId, {name:'suno-wav-bridge'})` port；處理 `ping` / `token` / `api {path, init}`；`api` 用 C18 的 header 對 `https://studio-api-prod.suno.com` 發 fetch，回 `{status, json|text}`。
-  - app 端 `SunoClient`：找現有 suno.com 分頁（`chrome.tabs.query({url:'https://suno.com/*'})`），沒有就 `chrome.tabs.create({url:'https://suno.com/create', active:false})`，並 `chrome.tabs.update(tabId, {autoDiscardable:false})` 防 Memory Saver 把它丟掉。
-- **為什麼：** (1) 這正是 Node 版 `api()` 的做法（在 suno.com 頁面裡 fetch，token 不離開瀏覽器）；(2) 不需要 studio-api 的 host permission，manifest 更小；(3) 請求的 Origin 是 `https://suno.com`，與官方前端一致，不用賭 studio-api 是否接受 `chrome-extension://` Origin；(4) token 60 s 一換，MAIN world 每次都拿最新的。
-- **放棄了：** (a) extension 直接 fetch studio-api（要 host permission + Origin 會是 chrome-extension://，**待驗證**是否被拒）；(b) `chrome.cookies` 讀 `__session`（HttpOnly、60 s TTL、只在 suno.com 分頁活著時更新——等於還是要有分頁）；(c) 直接打 Clerk FAPI 換 token（逆向 Clerk，脆弱）。
+- **選了：** manifest `content_scripts` 兩支，皆 `matches: ["https://suno.com/*"]`：
+  - `cs-main.js`（`world: "MAIN"`、`run_at: "document_start"`）：Suno 的 build 已不提供 `window.Clerk`（2026-09-23 起，`3c98d2c`），但 app 仍用 `Authorization: Bearer <jwt>` 簽每個 studio-api 請求（實測 TTL 3600 s）。所以在頁面任何請求之前以 Proxy 包住 `window.fetch` 與 `XMLHttpRequest.prototype.open/setRequestHeader/send`，只**觀察**送往 `studio-api-prod.suno.com`（含 alias `studio-api.prod.suno.com`）的 bearer，最新值留在 closure 變數；回應 `window.postMessage` 的 `{__sunoWav:'req', op:'token', id}`：`window.Clerk` 有值優先（留給它回來的那天），否則給抓到且離過期超過 30 s 的值，都沒有回 `no-session`。包裝不得改變頁面行為（`this`、參數、回傳、例外皆原樣，觀察邏輯全程 try/catch）。
+  - `cs-bridge.js`（ISOLATED、`run_at: "document_idle"`）：接受 app 分頁的 `chrome.tabs.connect(tabId, {name:'suno-wav-bridge'})` port；處理 `ping`（回 `hasToken` 布林）/ `token` / `api {path, init}`；`api` 用 C18 的 header 對 `https://studio-api-prod.suno.com` 發 fetch，回 `{status, json|text}`。
+  - app 端 `SunoClient`：找現有 suno.com 分頁（`chrome.tabs.query({url:'https://suno.com/*'})`），給它約 3 s 回報 `hasToken`。**使用者的分頁絕不 reload、導向或關閉**，所以 ping 不到（extension 載入前就開的分頁沒有 content script）或沒有 token 時，開自己的背景分頁 `chrome.tabs.create({url:'https://suno.com/create', active:false})` 並 `chrome.tabs.update(tabId, {autoDiscardable:false})`；只有自己開的分頁可以 reload。自己的分頁最多等約 15 s、兩次載入（第二次重新導向 `/create`，對應 `settleLogin`，因為第一次可能被彈到行銷首頁），仍無 token 就關掉，並維持 `not-logged-in` 語意。長批次遇到過期：`apiRetry` 拿到 401／no-token 時，所有呼叫共用一個 refresh；自己的分頁 reload 一次，使用者的分頁改開自己的分頁；被這次 reload 切斷的 in-flight GET 重送一次，POST（`convert_wav`）不重送，但 reload 前會先等它結束（有上限）。
+- **為什麼：** (1) 這正是 Node 版 `api()` 的做法（在 suno.com 頁面裡 fetch，token 不離開瀏覽器）；(2) 不需要 studio-api 的 host permission，manifest 更小；(3) 請求的 Origin 是 `https://suno.com`，與官方前端一致，不用賭 studio-api 是否接受 `chrome-extension://` Origin；(4) token 是頁面自己簽請求用的那一個，MAIN world 每次都給最新看到的值。
+- **放棄了：** (a) extension 直接 fetch studio-api（要 host permission + Origin 會是 chrome-extension://，**待驗證**是否被拒）；(b) `chrome.cookies` 讀 `__session`（HttpOnly、60 s TTL、只在 suno.com 分頁活著時更新——等於還是要有分頁）；(c) 直接打 Clerk FAPI 換 token（逆向 Clerk，脆弱）；(d) `chrome.webRequest` 讀請求標頭（要多一個權限，且讀得到使用者其他請求，審核面更大）；(e) reload 使用者的分頁讓 content script 就位（會弄丟使用者正在 /create 打的內容）。
 - **待驗證（Doctor 探測 D2）：** ISOLATED world 的 fetch 是否受 suno.com 頁面 CSP `connect-src` 限制。若被擋，後備是把 fetch 移到 `cs-main.js`（頁面自己就在打 studio-api，CSP 必允許）並經 postMessage 傳回；`SunoClient` 介面不變。
-- **安全邊界：** `cs-main.js` 只回應 `ev.source === window` 的訊息；`cs-bridge.js` 只接受 `chrome.tabs.connect`（只有本 extension 自己的頁面能連；manifest 不設 `externally_connectable`）。token 只存在記憶體、不寫 storage、不寫 log。
+- **安全邊界：** `cs-main.js` 只回應 `ev.source === window` 且同 origin 的訊息；`cs-bridge.js` 只接受 `chrome.tabs.connect`（只有本 extension 自己的頁面能連；manifest 不設 `externally_connectable`）。token 只存在記憶體、不寫 storage、不寫 log。
 
 ### 3.3 落地：File System Access API，不是 `chrome.downloads`
 - **選了：** app 分頁 `window.showDirectoryPicker({mode:'readwrite'})` 讓使用者選資料夾（例如專案的 `audio/`）。handle 存 IndexedDB；下次開啟先 `queryPermission()`，是 `prompt` 就顯示一顆「重新授權 <資料夾名>」按鈕（`requestPermission()` 需要 user gesture）。WAV 用 `fetch(url)` 的 `body` 串流 `pipeTo(handle.createWritable())`；驗證用 `getFile()` 讀回。
@@ -789,7 +789,7 @@ export class SunoClient {
 
 **探測項（每項回 `{ id, ok, detail }`，UI 逐列顯示 ✓/✗ 與 detail）：**
 - D1 `suno-tab`：能找到/開啟 suno.com 分頁並 ping 到 bridge。
-- D2 `token`：拿到 Clerk token（不顯示內容，只顯示長度與前 6 字元）。
+- D2 `token`：拿到 session token（不顯示內容，只顯示長度與前 6 字元）。
 - D3 `billing`：`GET /api/billing/info/` 通過 `billingShape`；顯示 route 與 allowance。**這一項同時證實 ISOLATED world fetch 沒被 CSP 擋**（§3.2 待驗證）。
 - D4 `workspaces`：`GET /api/project/me?page=1` 有 `projects` 陣列。
 - D5 `output-dir`：IndexedDB 有存 handle 且 `queryPermission({mode:'readwrite'})` 為 `granted`；不是就標 ✗ 並提示按「重新授權」。
@@ -1058,7 +1058,7 @@ export async function run(job, deps, { onChange })
 
 **Files:** Create `extension/store/privacy-policy.md`、`listing.en.md`、`listing.zh_TW.md`、`permissions.md`、`README.md`
 
-**privacy-policy.md 必含：** 收集什麼（不收集；不傳任何資料到 Suno 以外）；使用 suno.com 登入 session 的方式（content script 讀 Clerk token，僅存在記憶體，用於對 studio-api 的請求）；本機儲存什麼（`chrome.storage.local` 的 job 進度、IndexedDB 的資料夾 handle）；不含分析、不含遠端程式碼；聯絡方式；生效日期。**公開 URL：** 預設用 GitHub 檔案 URL `https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`——**需站長確認** repo 公開；否則改 GitHub Pages。
+**privacy-policy.md 必含：** 收集什麼（不收集；不傳任何資料到 Suno 以外）；使用 suno.com 登入 session 的方式（content script 在頁面內觀察 Suno 自己送往 Suno API 的請求所帶的 session token，僅存在該頁面記憶體，用於對 studio-api 的請求）；本機儲存什麼（`chrome.storage.local` 的 job 進度、IndexedDB 的資料夾 handle）；不含分析、不含遠端程式碼；聯絡方式；生效日期。**公開 URL：** 預設用 GitHub 檔案 URL `https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`——**需站長確認** repo 公開；否則改 GitHub Pages。
 
 **permissions.md（審核表單「權限理由」逐條）：** `storage` — 保存下載進度以便中斷續傳；`https://suno.com/*` — 注入 content script 讀取使用者自己的登入 session 並代為呼叫 Suno API；`https://suno-data-uploads.s3.amazonaws.com/*` — 下載 Suno 產生的 WAV 檔案（**待驗證**：legacy route 的 `wav_file_url` host；若不同，加入並補理由）。**Single purpose 聲明：** "Download the user's own Suno songs as WAV files with metadata into a folder they choose."
 
@@ -1104,7 +1104,7 @@ export async function run(job, deps, { onChange })
 | **Limited Use / 資料揭露（2026-08-01 生效）** | 隱私權政策 + 商店 privacy 欄位一致：讀取使用者自己的 Suno 帳號資料（歌曲清單、metadata、帳務用量）僅用於下載；不傳第三方；不儲存 token | 6.2 |
 | **遠端程式碼** | 零 CDN、零 eval、零動態 import 外部 URL；原生 ES modules | 1.1, 1.2 |
 | **可讀性** | 不壓縮、不混淆；zip = 原始碼 | 1.2 |
-| **content script 讀 MAIN world 的 `window.Clerk`** | 只在 suno.com；只回應同 window 的訊息；隱私權政策明寫 | 2.1, 6.2 |
+| **content script 在 MAIN world 包住 `fetch`／XHR 以觀察頁面自己送往 Suno API 的 token** | 只在 suno.com；只看 Suno API 的 `Authorization`；只觀察不改變行為；只回應同 window 的訊息；隱私權政策與 permissions.md 明寫 | 2.1, 6.2, 7.1 |
 | **未經同意的資料收集** | 首次開啟 app 顯示一段「本工具會做什麼」+「我了解」按鈕（存 storage 旗標）——**已決定：做**（§0 原則 3） | 4.3 |
 | **Suno ToS（scraping／非官方管道）** | 站長已接受此風險（§0）。技術面把「跟官方網頁完全一樣」做實：只用官方前端使用的 endpoint、header 與 Origin（C10、C11、C18）；計費路徑不繞過（§0 原則 1、2）；只碰自己的資料且不外傳（§0 原則 3）；listing 與隱私權政策明寫這三點。收到 Suno 或 Google 的下架通知時：先下架、再協商，不對抗 | 2.1, 2.2, 6.2 |
 | **審核時間** | 提交前跑完 pre-flight（測試計畫 P 段）；預留一週 | /goal 最終 gate |
@@ -1121,3 +1121,4 @@ export async function run(job, deps, { onChange })
 
 - 2026-09-19 初版（Fable 5.1 規劃）。
 - 2026-09-19 站長決策：公開上架、接受 ToS 風險；新增 §0 三條原則；extension 移除 force（C9、C15、Task 4.2）；Task 4 加設計要求與 `extension/DESIGN.md`；§6 同意畫面改為「做」並新增 ToS 列。實作中若推翻 §3 任何決策，在此加一行並更新對應 task。
+- 2026-11-06 Suno 移除 `window.Clerk`，§3.2 改為在 `document_start` 觀察頁面自己的請求取 bearer token；`SunoClient` 改為絕不動使用者分頁、需要時開自己的背景分頁（Task 7.1）。Task 1.3／2.1 內文保留當時的 Clerk 寫法作為歷史紀錄，現況以 §3.2 為準。
