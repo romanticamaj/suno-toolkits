@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-09-19T15:11:12.819Z
+更新：2026-11-06T04:17:20.599Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -29,6 +29,7 @@
 | 6.2 | done | 1 | 1718a05 | opus ✓ / sonnet ✓ | 政策逐句有程式證據；需站長決定 4 項（見待站長） |
 | 6.3 | done | 1 | 50e8cc5, af28dfd | opus ✓ / sonnet ✓ | zip 30 entries 雙向釘住；release gate；SHA-256 複驗一致；E2E =3 折衷、=1 穩 |
 | 6.4 | done | 3 | 7937d49, 0cc4baf, f8a65c3 | sonnet ✓ / opus ✓ | 第 2、3 輪只修 CLAUDE.md 事實措辭（Node 端測試釘什麼、manifest 版本規則自首次上架起、去掉脆的計數） |
+| 7.1 | in-progress | 1 | | | 站長指示：做到開發者模式可實測。Suno 不再提供 window.Clerk（3c98d2c），extension 要改從頁面自己的請求取 bearer token |
 
 狀態：todo · in-progress · done · blocked · skipped（站長指示）
 
@@ -66,13 +67,13 @@
 - [ ] （可選）真實結果檔 sample：跑一次真實 `download.mjs`，把 `_download_result.json` 去識別化（uuid → 00000000-…、標題假名、outDir → <dir>、workspace 假名；五種狀態各留一列）後覆蓋 `test/fixtures/result/node_download_result.sample.json`；`npm test` 應仍綠。
 
 ## 已回填的待驗證事實
-- §3.2 CSP：
+- §3.2 CSP：2026-11-06 curl suno.com/create：CSP 只有 frame-ancestors 與 font-src，無 connect-src，header 層不擋 fetch；真機 D3 仍待 L-1 確認。
 - §3.3 FSA 持久權限提示：
 - Task 1.1 sw.js（2026-09-19，實作者與 Opus 驗收各自實測）：無 tabs 權限時 chrome.tabs.query({url}) 對自家 chrome-extension:// 分頁回 0 筆，tabs.query({}) 回的 Tab 物件被剝掉 url；計畫 Task 1.1 的兩種寫法都會每次開新分頁。改用 chrome.runtime.getContexts({contextTypes:['TAB']})（Chrome 116+，免權限）+ tabs.update + windows.update。計畫 Task 1.1 段落待站長點頭後更新。
 - V-E2E-1（2026-09-19，實作者與 Opus 驗收各自實測）：Playwright context.route 攔得到 ISOLATED world content script 的 fetch。§3.2 後備（fetch 移到 cs-main）備而不用。
 - tabId 取得（2026-09-19）：只有 storage 權限時，chrome.tabs.query({url:'https://suno.com/*'}) 靠 host_permissions 即可回傳含 id 的 Tab；SunoClient 直接用它。
 - §3.2 真實 suno.com CSP connect-src 是否放行 ISOLATED world fetch：mock 頁面無 CSP，仍待 Task 2.3 Doctor live（L-1）。
-- D7 WAV host：
+- D7 WAV host：Studio route 的 download_url 是 suno-data-uploads.s3.amazonaws.com（docs/2026-09-suno-download-limits.md 實測）；legacy route 未測。
 
 ## 帶入後續 task 的約束
 - Task 0.3：download.mjs 不得改接 DOWNLOAD_POOL（維持 8）；planFiles 傳 { maxFileChars: 240 - OUT_DIR.length - 5 } 並把 warnings 印成原文；--only "," → [] 仍須以 nothing matched --only 退出（呼叫 applyOnly 前自行守）；matchWorkspace 三種 error 還原成原 console.error + throw 文案。
