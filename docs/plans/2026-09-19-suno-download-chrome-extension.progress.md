@@ -1,6 +1,6 @@
 # 進度 — suno-download Chrome extension
 
-更新：2026-11-06T04:17:20.599Z
+更新：2026-11-06T05:33:00.280Z
 
 | Task | 狀態 | 輪次 | Commit | 驗收 | 備註 |
 |---|---|---|---|---|---|
@@ -29,7 +29,7 @@
 | 6.2 | done | 1 | 1718a05 | opus ✓ / sonnet ✓ | 政策逐句有程式證據；需站長決定 4 項（見待站長） |
 | 6.3 | done | 1 | 50e8cc5, af28dfd | opus ✓ / sonnet ✓ | zip 30 entries 雙向釘住；release gate；SHA-256 複驗一致；E2E =3 折衷、=1 穩 |
 | 6.4 | done | 3 | 7937d49, 0cc4baf, f8a65c3 | sonnet ✓ / opus ✓ | 第 2、3 輪只修 CLAUDE.md 事實措辭（Node 端測試釘什麼、manifest 版本規則自首次上架起、去掉脆的計數） |
-| 7.1 | in-progress | 1 | | | 站長指示：做到開發者模式可實測。Suno 不再提供 window.Clerk（3c98d2c），extension 要改從頁面自己的請求取 bearer token |
+| 7.1 | done | 2 | a62c5f4, 64539e8 | opus ✓ / sonnet ✓ | 第 1 輪 opus FAIL：Suno 前端打同源 suno.com/a/，只看 studio-api 抓不到；第 2 輪補 /a/ 並把 mock 改成真實 bundle 形狀。未登入真實頁面已驗；登入態待 L-1 |
 
 狀態：todo · in-progress · done · blocked · skipped（站長指示）
 
@@ -49,7 +49,7 @@
   1. chrome://extensions → 右上角開「開發人員模式」→「載入未封裝項目」→ 選 D:\ulovemusic\suno-toolkits\extension
   2. 同一個 Chrome 開分頁登入 https://suno.com（確認已登入）
   3. 點工具列「WAV Exporter for Suno」圖示 → 按 Run doctor → 把 D1–D7 七列（✓/✗/– 與 detail）整段貼回來
-  4. 預期：D1–D4、D6 ✓；D5 ✗ not implemented until output-dir lands（Task 3.2 才做，屬預期）；D7 –
+  4. 預期：D1–D4、D6 ✓；D5 在選資料夾前 ✗ no folder chosen yet，選好後 ✓；D7 –
   5. 重點：D3。若 ✗ 且 detail 是 HTTP 0 Failed to fetch，代表真實 suno.com 的 CSP 擋了 ISOLATED world 的 fetch → 啟動 §3.2 後備（fetch 移到 cs-main）。請貼 detail 原文。
   不花 credits、不花 download allowance。
 
@@ -73,6 +73,7 @@
 - V-E2E-1（2026-09-19，實作者與 Opus 驗收各自實測）：Playwright context.route 攔得到 ISOLATED world content script 的 fetch。§3.2 後備（fetch 移到 cs-main）備而不用。
 - tabId 取得（2026-09-19）：只有 storage 權限時，chrome.tabs.query({url:'https://suno.com/*'}) 靠 host_permissions 即可回傳含 id 的 Tab；SunoClient 直接用它。
 - §3.2 真實 suno.com CSP connect-src 是否放行 ISOLATED world fetch：mock 頁面無 CSP，仍待 Task 2.3 Doctor live（L-1）。
+- 取 token（2026-11-06）：Suno 已無 window.Clerk，前端主 client 打 suno.com/a/，cs-main 在 document_start 觀察 /a/ 與 studio-api 的 Bearer。未登入 bundle 判讀把握高；登入態待 L-1。
 - D7 WAV host：Studio route 的 download_url 是 suno-data-uploads.s3.amazonaws.com（docs/2026-09-suno-download-limits.md 實測）；legacy route 未測。
 
 ## 帶入後續 task 的約束
