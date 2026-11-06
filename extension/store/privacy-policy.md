@@ -18,7 +18,7 @@ extension. No email address is collected from users, and none is published here.
 
 **Nothing.** The extension has no server, no account and no analytics. Nothing you do with it is
 reported to the developer or to any third party. Every network request it makes goes to Suno, and
-only to Suno (the three hosts are listed under *Network connections* below).
+only to Suno (the hosts are listed under *Network connections* below).
 
 ## Your Suno sign-in session
 
@@ -85,13 +85,14 @@ can skip re-downloading it. It does not index, scan, upload or transmit the cont
 
 ## Network connections
 
-The extension connects to exactly three hosts, all of them Suno's:
+The extension connects only to these hosts, all of them Suno's:
 
 | Host | What for |
 |---|---|
 | `suno.com` | The page the content scripts run in, and the tab the extension opens |
 | `studio-api-prod.suno.com` | Suno's own API — the four calls listed above |
 | `suno-data-uploads.s3.amazonaws.com` | Downloading the WAV, from the time-limited link Suno itself issued for it |
+| Suno's image hosts (`*.suno.ai`, `*.suno.com`) | Showing each song's cover art in the list. Sent with no referrer and no sign-in token |
 
 There is no analytics endpoint, no crash reporter, no telemetry of any kind, and no remote code:
 the extension loads no script, stylesheet, font or frame from anywhere outside its own package.
@@ -152,7 +153,7 @@ https://github.com/romanticamaj/suno-toolkits/issues 開 issue，這是本擴充
 ## 我們收集什麼
 
 **不收集任何資料。** 這個擴充功能沒有伺服器、沒有帳號、沒有分析工具。你用它做的任何事都不會回報給開
-發者或任何第三方。它發出的每一個網路請求都只到 Suno（三個主機列在下方「連線對象」）。
+發者或任何第三方。它發出的每一個網路請求都只到 Suno（主機列在下方「連線對象」）。
 
 ## 你在 Suno 的登入狀態
 
@@ -211,13 +212,14 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 
 ## 連線對象
 
-只連三個主機，全部屬於 Suno：
+只連下列主機，全部屬於 Suno：
 
 | 主機 | 用途 |
 |---|---|
 | `suno.com` | content script 執行所在的頁面，以及擴充功能會開的分頁 |
 | `studio-api-prod.suno.com` | Suno 自己的 API——上述四項呼叫 |
 | `suno-data-uploads.s3.amazonaws.com` | 從 Suno 自己簽發的限時連結下載 WAV |
+| Suno 的圖片主機（`*.suno.ai`、`*.suno.com`） | 在清單中顯示每首歌的封面圖。不帶 referrer，也不帶登入 token |
 
 沒有任何分析端點、當機回報或遙測，也沒有遠端程式碼：擴充功能不從封裝之外載入任何 script、樣式表、字
 型或 frame。

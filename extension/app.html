@@ -13,12 +13,15 @@
     <!--
       Structure only. Not one visible word lives in here: every label is written by ui.mjs from
       strings.mjs — which is why the whole page switches into 繁體中文 without this file moving.
-      Rows (workspaces, clips, doctor probes) are built at runtime from data, which is also why
-      there is no placeholder markup to go stale.
+      Rows (workspaces, clips, facets, doctor probes) are built at runtime from data, which is also
+      why there is no placeholder markup to go stale.
     -->
     <header id="bar">
-      <h1 id="app-name"></h1>
-      <p id="version"></p>
+      <div id="brand">
+        <span id="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <h1 id="app-name"></h1>
+        <p id="version"></p>
+      </div>
       <div id="status">
         <span id="session" class="pill"><span class="glyph"></span><span class="text"></span></span>
         <span id="route" class="pill"><span class="k"></span><span class="v"></span></span>
@@ -52,9 +55,7 @@
         <p class="detail"></p>
       </section>
 
-      <!-- 4.2 leaves a half-finished job in storage; this is where it is offered back. Outlined
-           in the accent rather than filled: it is the person's own unfinished work, and a solid
-           block here would outshout the take sheet it sits on top of. -->
+      <!-- 4.2 leaves a half-finished job in storage; this is where it is offered back. -->
       <section id="resume" hidden>
         <p id="resume-line"></p>
         <div class="resume-actions">
@@ -76,81 +77,94 @@
           <div class="panel-head">
             <h2 id="clips-title"></h2>
             <span id="clips-count" class="note"></span>
+            <span id="shown-count" class="note"></span>
             <div class="picks">
+              <button id="sel-shown" type="button"></button>
+              <button id="sel-one" type="button"></button>
               <button id="sel-all" type="button"></button>
               <button id="sel-complete" type="button"></button>
+              <button id="sel-none" type="button"></button>
             </div>
           </div>
 
-          <div class="only-row">
-            <label id="only-label" for="only"></label>
-            <input id="only" type="text" autocomplete="off" spellcheck="false" />
+          <div id="filterbar">
+            <input id="q" type="search" autocomplete="off" spellcheck="false" />
+            <select id="sort"></select>
+            <button id="facets-toggle" type="button" aria-expanded="true" aria-controls="facets"></button>
+            <button id="filters-clear" type="button" hidden></button>
           </div>
+
+          <div id="facets">
+            <div id="facet-groups"></div>
+            <div class="only-row">
+              <label id="only-label" for="only"></label>
+              <input id="only" type="text" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+
+          <p id="hidden-picks" hidden></p>
 
           <!-- planFiles' warnings (a title long enough to lose its workspace prefix). Hidden
                until there is something to say; never a permanently empty strip. -->
           <ul id="warnings" hidden></ul>
 
-          <table id="clips">
-            <thead>
-              <tr>
-                <th class="pick"></th>
-                <th class="status"></th>
-                <th class="dur"></th>
-                <th class="title"></th>
-                <th class="file"></th>
-                <th class="result"></th>
-              </tr>
-            </thead>
-            <tbody id="clip-rows"></tbody>
-          </table>
-          <p id="clips-note" class="note"></p>
+          <div id="table-wrap">
+            <table id="clips">
+              <thead>
+                <tr>
+                  <th class="pick"></th>
+                  <th class="art"></th>
+                  <th class="title"></th>
+                  <th class="style"></th>
+                  <th class="model"></th>
+                  <th class="dur"></th>
+                  <th class="status"></th>
+                  <th class="file"></th>
+                  <th class="result"></th>
+                </tr>
+              </thead>
+              <tbody id="clip-rows"></tbody>
+            </table>
+            <p id="clips-note" class="note"></p>
+          </div>
+          <p id="keys"></p>
         </section>
 
-        <footer id="run">
-          <div id="outdir">
-            <span class="k"></span>
-            <span class="v"></span>
-            <button id="pick-dir" type="button" hidden></button>
-            <button id="regrant-dir" type="button" hidden></button>
-            <button id="change-dir" type="button" hidden></button>
-          </div>
-
-          <!-- The only two knobs there are. 站長決策 §0 principle 2: no force, no legacy route,
-               no allowance bypass — not hidden, not disabled, simply absent from the markup. -->
-          <div id="options">
-            <label class="opt"><input id="wait" type="checkbox" checked /><span id="wait-text"></span></label>
-            <label class="opt" for="wait-min"><span id="wait-min-text"></span></label>
-            <input id="wait-min" type="number" min="1" step="1" value="20" />
-          </div>
-
-          <div id="run-actions">
-            <button id="preview" type="button" disabled></button>
-            <button id="start" type="button" disabled></button>
-            <button id="stop" type="button" hidden></button>
-          </div>
-          <p id="run-note" class="note" aria-live="polite" hidden></p>
-        </footer>
+        <!-- Everything Suno says about one take. Read-only: it answers "which take was that?",
+             the question a list of near-identical titles cannot. -->
+        <aside id="inspector" hidden>
+          <button id="in-close" type="button"></button>
+          <div id="in-art"><img alt="" referrerpolicy="no-referrer" decoding="async" hidden /></div>
+          <h2 id="in-title"></h2>
+          <dl id="in-facts"></dl>
+          <div id="in-sliders"></div>
+          <div id="in-blocks"></div>
+        </aside>
 
         <!-- The run's own region. Hidden until a run starts: an empty progress strip on first
              load would read as a job that is already going. -->
         <section id="progress" hidden>
+          <div id="stage">
+            <p id="stage-count"><span id="stage-num"></span><span id="stage-den"></span></p>
+            <canvas id="stage-wave" aria-hidden="true"></canvas>
+          </div>
+
           <div class="panel-head">
             <h2 id="progress-title"></h2>
             <span id="prog-phase" class="pill"><span class="dot"></span><span class="text"></span></span>
             <span id="prog-count" class="note"></span>
+            <div id="prog-stats">
+              <span id="stat-bytes" class="pill"><span class="k"></span><span class="v"></span></span>
+              <span id="stat-speed" class="pill"><span class="k"></span><span class="v"></span></span>
+              <span id="stat-eta" class="pill"><span class="k"></span><span class="v"></span></span>
+              <span id="stat-route" class="pill"><span class="k"></span><span class="v"></span></span>
+              <span id="stat-allow" class="pill"><span class="k"></span><span class="v"></span></span>
+            </div>
           </div>
 
           <div id="prog-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="prog-fill"></span></div>
 
-          <div id="prog-stats">
-            <span id="stat-bytes" class="pill"><span class="k"></span><span class="v"></span></span>
-            <span id="stat-route" class="pill"><span class="k"></span><span class="v"></span></span>
-            <span id="stat-allow" class="pill"><span class="k"></span><span class="v"></span></span>
-          </div>
-
-          <!-- The engine's own latest log line, verbatim. Task 5.2 maps these to user-readable
-               wording; until then a true sentence beats an invented one. -->
+          <!-- The engine's own latest log line, verbatim: a true sentence beats an invented one. -->
           <p id="prog-log"></p>
 
           <div id="outcome" hidden>
@@ -169,15 +183,57 @@
             </div>
           </div>
         </section>
+
+        <footer id="run">
+          <div id="batch">
+            <strong id="batch-count"></strong>
+            <dl id="batch-facts">
+              <div><dt id="batch-len-k"></dt><dd id="batch-len"></dd></div>
+              <div><dt id="batch-size-k"></dt><dd id="batch-size"></dd></div>
+            </dl>
+          </div>
+
+          <div id="dock-mid">
+            <canvas id="wave" aria-hidden="true"></canvas>
+            <p id="batch-cost"></p>
+          </div>
+
+          <div id="dock-side">
+            <div id="outdir">
+              <span class="k"></span>
+              <span class="v"></span>
+              <button id="pick-dir" type="button" hidden></button>
+              <button id="regrant-dir" type="button" hidden></button>
+              <button id="change-dir" type="button" hidden></button>
+            </div>
+
+            <!-- The only two knobs there are. 站長決策 §0 principle 2: no force, no legacy route,
+                 no allowance bypass — not hidden, not disabled, simply absent from the markup. -->
+            <div id="options">
+              <label class="opt"><input id="wait" type="checkbox" checked /><span id="wait-text"></span></label>
+              <label class="opt" for="wait-min"><span id="wait-min-text"></span></label>
+              <input id="wait-min" type="number" min="1" step="1" value="20" />
+            </div>
+          </div>
+
+          <div id="run-actions">
+            <button id="preview" type="button" disabled></button>
+            <button id="start" type="button" disabled></button>
+            <button id="stop" type="button" hidden></button>
+          </div>
+          <p id="run-note" class="note" aria-live="polite" hidden></p>
+        </footer>
       </div>
 
       <!-- Rows are built from doctor.mjs's PROBES so the two cannot drift; a probe added there
            shows up here with no markup change. Folded away: it is a diagnostic, not the job. -->
       <details id="doctor">
         <summary></summary>
-        <button id="doctor-run" type="button"></button>
-        <table id="doctor-results"></table>
-        <p id="doctor-summary"></p>
+        <div id="doctor-body">
+          <button id="doctor-run" type="button"></button>
+          <table id="doctor-results"></table>
+          <p id="doctor-summary"></p>
+        </div>
       </details>
     </main>
 

@@ -30,6 +30,11 @@ import {
   applyOnly, collectPages, matchWorkspace, planFiles, fmtDur,
   billingShape, decideWavRoute, newJob, summary,
 } from '../core/download-core.mjs';
+import {
+  clipFacts, emptyFilter, matches, buildFacets, sortFacts, onePerTitle, snippet, activeCount,
+  SORTS, GROUPS, WAV_BYTES_PER_SECOND,
+} from './filters.mjs';
+import { createWave } from './batch-wave.mjs';
 
 /** planFiles' ceiling for the extension: it cannot see the output folder's path. See core/naming.mjs. */
 const MAX_FILE_CHARS = 180;
@@ -184,7 +189,24 @@ export function createUi({
     // The last verdict painted into each row, so a repaint touches only the cells that moved.
     // Repainting the whole table on every engine event makes a 60-clip list flicker for minutes.
     painted: new Map(),
+    // clip id → the flat record filters.mjs reads. Built once per listing; a filter never re-reads.
+    facts: new Map(),
+    filter: emptyFilter(),
+    sort: 'listed',
+    // The ids passing the filter, in display order: what "shown" means to every shortcut below.
+    shown: [],
+    facets: null,
+    facetsOpen: true,
+    // The keyboard's row, the row the details panel describes, and where a shift-click starts.
+    cursor: null,
+    details: null,
+    anchor: null,
+    runStart: 0,
   };
+
+  /** Set in init(): the dock's batch preview and the run's large one. */
+  let wave = null;
+  let stageWave = null;
 
   // ───────────────────────────────────────────────────────────────── chrome (the static labels)
 
@@ -212,11 +234,28 @@ export function createUi({
 
     const cols = S.clips.columns;
     set($('#clips thead .pick'), cols.pick);
+    set($('#clips thead .style'), S.view.columns.style);
+    set($('#clips thead .model'), S.view.columns.model);
     set($('#clips thead .status'), cols.status);
     set($('#clips thead .dur'), cols.duration);
     set($('#clips thead .title'), cols.title);
     set($('#clips thead .file'), cols.file);
     set($('#clips thead .result'), S.run.resultColumn);
+
+    set($('#sel-shown'), S.view.selectShown);
+    set($('#sel-one'), S.view.onePerTitle);
+    $('#sel-one').title = S.view.onePerTitleHint;
+    set($('#sel-none'), S.view.selectNone);
+    $('#q').placeholder = S.view.searchHint;
+    $('#q').setAttribute('aria-label', S.view.searchLabel);
+    fillSelect($('#sort'), Object.keys(SORTS), (k) => S.view.sort[k], state.sort, S.view.sortLabel);
+    set($('#filters-clear'), S.view.clear);
+    set($('#keys'), S.view.keys);
+    set($('#batch-len-k'), S.view.batch.length);
+    set($('#batch-size-k'), S.view.batch.size);
+    set($('#stat-speed .k'), S.view.speedLabel);
+    set($('#stat-eta .k'), S.view.etaLabel);
+    set($('#in-close'), S.view.details.close);
 
     set($('#outdir .k'), S.output.title);
     set($('#pick-dir'), S.output.pick);
@@ -310,6 +349,9 @@ export function createUi({
     repaintNotes();
     renderWorkspaces(state.wsList);
     renderClips();
+    renderFacets();
+    applyView();
+    paintDetails();
     renderWarnings(state.warnings);
     syncPicks();
     paintResume();
@@ -399,6 +441,7 @@ export function createUi({
 
   async function loadWorkspaces() {
     note($('#ws-note'), () => S.workspaces.loading);
+    setBusy(1);
     let all;
     try {
       all = await collectPages(
@@ -407,6 +450,8 @@ export function createUi({
       );
     } catch (e) {
       return note($('#ws-note'), () => S.workspaces.failed(msgOf(e)));
+    } finally {
+      setBusy(-1);
     }
     state.workspaces = all;
     note($('#ws-note'), () => (all.length ? '' : S.workspaces.empty));
@@ -454,7 +499,8 @@ export function createUi({
 
       const when = document.createElement('span');
       when.className = 'ws-when';
-      when.textContent = shortDate(w.created_at);
+      // A real listing has no created_at on a workspace; last_updated_clip is what it does carry.
+      when.textContent = shortDate(w.last_updated_clip || w.created_at);
       li.append(when);
 
       // C20's belt: the storage lock stops a second *tab*, this stops the same tab from
@@ -515,7 +561,20 @@ export function createUi({
     state.warnings = [];
     state.picked = new Set();
     state.rows.clear();
+    state.facts = new Map();
+    state.filter = emptyFilter();
+    state.shown = [];
+    state.facets = null;
+    state.cursor = null;
+    state.anchor = null;
+    state.details = null;
+    $('#q').value = '';
     $('#clip-rows').replaceChildren();
+    renderFacets();
+    paintDetails();
+    paintFilterState();
+    $('#clips-panel').classList.add('loading');
+    setBusy(1);
     note($('#clips-note'), () => S.clips.loading);
     // Emptied as a LIST, not as a line of text: `note` would leave the <ul> in noteFns, and the
     // next repaint would blank out warnings renderWarnings had since put back into it.
@@ -544,6 +603,9 @@ export function createUi({
     } catch (e) {
       note($('#clips-note'), () => S.clips.failed(msgOf(e)));
       return false;
+    } finally {
+      setBusy(-1);
+      $('#clips-panel').classList.remove('loading');
     }
     // The user may have clicked another workspace while this was in flight.
     if (!state.ws || state.ws.id !== w.id) return false;
@@ -553,8 +615,12 @@ export function createUi({
     state.plan = plan;
     state.warnings = warnings;
     renderWarnings(warnings);
+    state.facts = new Map(clips.map((c) => [c.id, clipFacts(c)]));
+    state.facets = buildFacets([...state.facts.values()]);
     note($('#clips-note'), () => (clips.length ? '' : S.clips.empty));
     renderClips();
+    renderFacets();
+    applyView();
     pickComplete();
     return true;
   }
@@ -598,7 +664,33 @@ export function createUi({
         else state.picked.delete(p.id);
         syncPicks();
       });
+      // A shift-click ticks the whole run of shown rows up to here to match this one.
+      cb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (e.shiftKey && state.anchor) pickRange(state.anchor, p.id, cb.checked);
+        state.anchor = p.id;
+      });
       pick.append(cb);
+
+      const fact = state.facts.get(p.id) || clipFacts(p.clip);
+      const art = document.createElement('td');
+      art.className = 'art';
+      const thumb = document.createElement('img');
+      thumb.className = 'thumb';
+      thumb.alt = '';
+      thumb.loading = 'lazy';
+      thumb.decoding = 'async';
+      thumb.referrerPolicy = 'no-referrer';
+      if (fact.cover) thumb.src = fact.cover;
+      art.append(thumb);
+
+      const style = document.createElement('td');
+      style.className = 'style';
+      style.textContent = fact.tags.join(', ') || fact.style;
+
+      const model = document.createElement('td');
+      model.className = 'model';
+      model.textContent = fact.model;
 
       const status = document.createElement('td');
       status.className = 'status';
@@ -632,9 +724,13 @@ export function createUi({
       result.append(rdot, rtext);
 
       cb.disabled = state.running;
-      tr.append(pick, status, dur, title, file, result);
+      tr.append(pick, art, title, style, model, dur, status, file, result);
+      tr.addEventListener('click', () => {
+        setCursor(p.id);
+        openDetails(p.id);
+      });
       tbody.append(tr);
-      state.rows.set(p.id, { tr, cb, dot: rdot, text: rtext });
+      state.rows.set(p.id, { tr, cb, dot: rdot, text: rtext, styleCell: style, fact });
     }
   }
 
@@ -647,6 +743,364 @@ export function createUi({
   function pickAll() {
     state.picked = new Set(state.plan.map((p) => p.id));
     syncPicks();
+  }
+
+  /** Adds to the ticks rather than replacing them: narrowing, ticking, narrowing again composes. */
+  function pickShown() {
+    for (const id of state.shown) state.picked.add(id);
+    syncPicks();
+  }
+
+  function pickNone() {
+    state.picked = new Set();
+    syncPicks();
+  }
+
+  function pickOnePerTitle() {
+    state.picked = new Set(onePerTitle(state.shown.map((id) => state.facts.get(id)).filter(Boolean)));
+    syncPicks();
+  }
+
+  function pickRange(from, to, on) {
+    const a = state.shown.indexOf(from);
+    const b = state.shown.indexOf(to);
+    if (a < 0 || b < 0) return;
+    for (const id of state.shown.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+      if (on) state.picked.add(id);
+      else state.picked.delete(id);
+    }
+    syncPicks();
+  }
+
+  // ───────────────────────────────────────────────────────────────── filters and sort
+
+  /** The logo beats while anything is being read. A counter, because two reads can overlap. */
+  let busyCount = 0;
+  function setBusy(delta) {
+    busyCount = Math.max(0, busyCount + delta);
+    document.body.classList.toggle('busy', busyCount > 0);
+  }
+
+  const facetLabel = (group, key) => {
+    if (group === 'voice') return S.view.voice[key] || key;
+    if (group === 'length') return S.view.length[key] || key;
+    if (group === 'flags') return S.view.flags[key] || key;
+    if (group === 'status') return S.clips.status[key] || S.clips.statusUnknown(key);
+    return key;
+  };
+
+  /** Rebuilt per listing and per language, never per click: a click only flips aria-pressed. */
+  function renderFacets() {
+    const box = $('#facet-groups');
+    box.replaceChildren();
+    const facets = state.facets;
+    if (!facets) return;
+    for (const group of GROUPS) {
+      const entries = facets[group];
+      if (!entries || !entries.length) continue;
+      const row = document.createElement('div');
+      row.className = 'facet';
+      const k = document.createElement('span');
+      k.className = 'facet-k';
+      k.textContent = S.view.group[group];
+      const v = document.createElement('div');
+      v.className = 'facet-v';
+      for (const [key, n] of entries) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.dataset.group = group;
+        chip.dataset.key = key;
+        chip.setAttribute('aria-pressed', String(state.filter[group].has(key)));
+        const name = document.createElement('span');
+        name.textContent = facetLabel(group, key);
+        const count = document.createElement('span');
+        count.className = 'n';
+        count.textContent = String(n);
+        chip.append(name, count);
+        chip.addEventListener('click', () => {
+          const set_ = state.filter[group];
+          if (set_.has(key)) set_.delete(key);
+          else set_.add(key);
+          chip.setAttribute('aria-pressed', String(set_.has(key)));
+          applyView();
+        });
+        v.append(chip);
+      }
+      row.append(k, v);
+      box.append(row);
+    }
+  }
+
+  /**
+   * Shows and orders the existing rows; it builds none. Only the `hidden` flag and the row order
+   * change, so a 446-take workspace filters per keystroke, and a run's verdicts stay on their rows.
+   */
+  function applyView() {
+    const facts = state.plan.map((p) => state.facts.get(p.id)).filter(Boolean);
+    const passing = sortFacts(facts.filter((f) => matches(f, state.filter)), state.sort);
+    state.shown = passing.map((f) => f.id);
+    const keep = new Set(state.shown);
+
+    const tbody = $('#clip-rows');
+    const q = state.filter.q;
+    for (const id of state.shown) tbody.append(state.rows.get(id).tr);
+    for (const [id, row] of state.rows) {
+      row.tr.hidden = !keep.has(id);
+      if (!row.tr.hidden) paintStyleCell(row, q);
+    }
+    // renderClips builds fresh rows, so a kept cursor has to be marked again.
+    setCursor(state.cursor && keep.has(state.cursor) ? state.cursor : null);
+    paintFilterState();
+    syncPicks();
+  }
+
+  /** The style column, or, when a search hit somewhere the row does not show, that hit in context. */
+  function paintStyleCell(row, q) {
+    const cell = row.styleCell;
+    const fact = row.fact;
+    const plain = fact.tags.join(', ') || fact.style;
+    const hit = q.trim() && !fact.title.toLowerCase().includes(q.trim().toLowerCase().split(/\s+/)[0])
+      ? snippet(fact, q) : null;
+    if (!hit) {
+      if (cell.textContent !== plain || cell.childElementCount) cell.textContent = plain;
+      return;
+    }
+    const where = document.createElement('span');
+    where.className = 'where';
+    where.textContent = S.view.where[hit.where];
+    const mark = document.createElement('mark');
+    mark.textContent = hit.hit;
+    cell.replaceChildren(where, hit.before, mark, hit.after);
+  }
+
+  function paintFilterState() {
+    const n = activeCount(state.filter);
+    set($('#facets-toggle'), n ? S.view.filtersOn(n) : S.view.filters);
+    show($('#filters-clear'), n > 0);
+    set($('#shown-count'), n && state.plan.length ? S.view.shown(state.shown.length, state.plan.length) : '');
+    const empty = state.plan.length > 0 && state.shown.length === 0;
+    note($('#clips-note'), () => {
+      if (empty) return S.view.noMatch;
+      if (state.ws && state.plan.length) return '';
+      return $('#clips-note').textContent;
+    });
+  }
+
+  function setFacetsOpen(on) {
+    state.facetsOpen = on;
+    $('#facets-toggle').setAttribute('aria-expanded', String(on));
+    show($('#facets'), on);
+  }
+
+  function clearFilters() {
+    state.filter = emptyFilter();
+    $('#q').value = '';
+    for (const chip of $('#facet-groups').querySelectorAll('.chip')) chip.setAttribute('aria-pressed', 'false');
+    applyView();
+  }
+
+  function setCursor(id) {
+    if (state.cursor) state.rows.get(state.cursor)?.tr.classList.remove('cursor');
+    state.cursor = id;
+    if (id) state.rows.get(id)?.tr.classList.add('cursor');
+  }
+
+  function moveCursor(step) {
+    if (!state.shown.length) return;
+    const at = state.shown.indexOf(state.cursor);
+    const next = state.shown[Math.min(state.shown.length - 1, Math.max(0, at < 0 ? 0 : at + step))];
+    setCursor(next);
+    state.rows.get(next)?.tr.scrollIntoView({ block: 'nearest' });
+    if (state.details) openDetails(next);
+  }
+
+  /**
+   * The list's keyboard. Letters are ignored inside anything editable, so typing a search never
+   * ticks a take, and nothing here can start, stop or change a run.
+   */
+  function onKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if ($('#consent').open) return;
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
+    if (e.key === 'Escape') {
+      if (t === $('#q')) { $('#q').blur(); return; }
+      if (state.details) closeDetails();
+      return;
+    }
+    if (typing || $('#browser').hidden) return;
+    const key = e.key.toLowerCase();
+    if (key === '/') {
+      e.preventDefault();
+      $('#q').focus();
+    } else if (key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      moveCursor(1);
+    } else if (key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveCursor(-1);
+    } else if (key === 'x' && state.cursor && !state.running) {
+      const id = state.cursor;
+      if (state.picked.has(id)) state.picked.delete(id);
+      else state.picked.add(id);
+      syncPicks();
+    } else if (key === 'i' && state.cursor) {
+      if (state.details) closeDetails();
+      else openDetails(state.cursor);
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────────── details
+
+  function openDetails(id) {
+    state.details = id;
+    paintDetails();
+  }
+
+  function closeDetails() {
+    state.details = null;
+    paintDetails();
+  }
+
+  function copyButton(text) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = S.view.details.copy;
+    b.addEventListener('click', async () => {
+      try {
+        await document.defaultView.navigator.clipboard.writeText(text);
+        b.textContent = S.view.details.copied;
+        document.defaultView.setTimeout(() => { b.textContent = S.view.details.copy; }, 1200);
+      } catch { /* a refused clipboard leaves the text on screen to select by hand */ }
+    });
+    return b;
+  }
+
+  function paintDetails() {
+    const fact = state.details ? state.facts.get(state.details) : null;
+    const plan = fact ? state.plan.find((p) => p.id === fact.id) : null;
+    show($('#inspector'), !!fact);
+    $('#browser').classList.toggle('has-details', !!fact);
+    if (!fact) return;
+
+    const img = $('#in-art img');
+    if (fact.coverLarge) img.src = fact.coverLarge;
+    else img.removeAttribute('src');
+    show(img, !!fact.coverLarge);
+    set($('#in-title'), fact.title || S.unknown);
+
+    const facts = $('#in-facts');
+    facts.replaceChildren();
+    const when = fact.createdAt ? new Date(fact.createdAt).toLocaleDateString() : S.unknown;
+    for (const [k, v] of [
+      [S.view.columns.model, fact.model || S.unknown],
+      [S.clips.columns.duration, fmtDur(fact.duration).trim()],
+      [S.view.details.created, when],
+      [S.view.details.plays, String(fact.plays)],
+    ]) {
+      const row = document.createElement('div');
+      const dt = document.createElement('dt');
+      dt.textContent = k;
+      const dd = document.createElement('dd');
+      dd.textContent = v;
+      row.append(dt, dd);
+      facts.append(row);
+    }
+
+    const sliders = $('#in-sliders');
+    sliders.replaceChildren();
+    for (const [label, value] of [
+      [S.view.details.styleWeight, fact.styleWeight],
+      [S.view.details.weirdness, fact.weirdness],
+      [S.view.details.creativity, fact.creativity],
+    ]) {
+      if (value === null) continue;
+      const row = document.createElement('div');
+      row.className = 'slider-row';
+      const k = document.createElement('span');
+      k.className = 'k';
+      k.textContent = label;
+      const v = document.createElement('span');
+      v.textContent = `${Math.round(value * 100)}%`;
+      const track = document.createElement('span');
+      track.className = 'slider-track';
+      const fill = document.createElement('span');
+      fill.className = 'slider-fill';
+      fill.style.width = `${Math.min(100, Math.max(0, value * 100))}%`;
+      track.append(fill);
+      row.append(k, v, track);
+      sliders.append(row);
+    }
+
+    const blocks = $('#in-blocks');
+    blocks.replaceChildren();
+    for (const [label, value] of [
+      [S.view.details.style, fact.style],
+      [S.view.details.exclude, fact.exclude],
+      [S.view.details.lyrics, fact.lyrics],
+      [S.view.details.file, plan ? plan.file + S.clips.wavExt : ''],
+      [S.view.details.id, fact.id],
+    ]) {
+      const block = document.createElement('section');
+      block.className = 'in-block';
+      const head = document.createElement('div');
+      head.className = 'in-head';
+      const h = document.createElement('h3');
+      h.textContent = label;
+      head.append(h);
+      if (value) head.append(copyButton(value));
+      const p = document.createElement('p');
+      p.className = 'in-text';
+      p.textContent = value || S.view.details.empty;
+      block.append(head, p);
+      blocks.append(block);
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────────── the batch
+
+  const fmtLength = (sec) => {
+    const s = Math.round(sec);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const pad = (n) => String(n).padStart(2, '0');
+    return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+  };
+
+  /** The dock: what is about to leave, how long it is, how big, and what it will cost. */
+  function paintBatch() {
+    const n = state.picked.size;
+    let seconds = 0;
+    for (const id of state.picked) seconds += state.facts.get(id)?.duration || 0;
+    set($('#batch-count'), S.view.batch.takes(n));
+    set($('#batch-len'), fmtLength(seconds));
+    set($('#batch-size'), n ? `~${S.run.bytes(seconds * WAV_BYTES_PER_SECOND)}` : S.unknown);
+
+    const cost = $('#batch-cost');
+    let line = '';
+    let over = false;
+    if (n && state.route === 'studio') line = S.view.cost.studio;
+    else if (n && state.route === 'legacy' && state.usage) {
+      const left = Math.max(0, state.usage.limit - state.usage.used);
+      over = n > left;
+      line = over ? S.view.cost.over(n, left) : S.view.cost.legacy(n, left);
+    }
+    set(cost, line);
+    cost.classList.toggle('over', over);
+
+    if (wave) {
+      // Shown order first, so the bars read in the same order as the list above them.
+      const seen = new Set();
+      const ids = [];
+      for (const id of [...state.shown, ...state.picked]) {
+        if (state.picked.has(id) && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      }
+      wave.set(ids.map((id) => ({ id, dur: state.facts.get(id)?.duration || 0, state: 'idle' })));
+    }
   }
 
   /**
@@ -670,6 +1124,15 @@ export function createUi({
     }
     const n = state.picked.size;
     set($('#clips-count'), state.plan.length ? S.clips.selected(n, state.plan.length) : '');
+
+    // A hidden tick still exports. Saying so is the difference between a filter and a surprise.
+    const visible = new Set(state.shown);
+    let hiddenPicks = 0;
+    for (const id of state.picked) if (!visible.has(id)) hiddenPicks += 1;
+    set($('#hidden-picks'), hiddenPicks ? S.view.hiddenPicks(hiddenPicks) : '');
+    show($('#hidden-picks'), hiddenPicks > 0);
+
+    paintBatch();
     syncActions();
   }
 
@@ -770,6 +1233,11 @@ export function createUi({
     $('#only').disabled = on;
     $('#sel-all').disabled = on;
     $('#sel-complete').disabled = on;
+    $('#sel-shown').disabled = on;
+    $('#sel-one').disabled = on;
+    $('#sel-none').disabled = on;
+    $('#browser').classList.toggle('running', on);
+    setBusy(on ? 1 : -1);
     $('#pick-dir').disabled = on;
     $('#regrant-dir').disabled = on;
     $('#change-dir').disabled = on;
@@ -869,6 +1337,10 @@ export function createUi({
     $('#prog-bar').setAttribute('aria-valuenow', String(pct));
 
     set($('#stat-bytes .v'), S.run.bytes(bytes));
+    set($('#stage-num'), String(s.ok));
+    set($('#stage-den'), `/${s.selected}`);
+    paintPace(job, bytes);
+    paintStage(job);
     set($('#stat-route .v'), job.wavRoute ? (S.route[job.wavRoute] || job.wavRoute) : S.unknown);
     set($('#stat-allow .v'), job.usageBefore
       ? S.run.allowanceMove(usageText(job.usageBefore), usageText(job.usageAfter))
@@ -901,9 +1373,53 @@ export function createUi({
     }
   }
 
+  /**
+   * Speed from what has landed, not from a guess at what is in flight: the engine reports a take
+   * when it is verified, so the figure lags a little and never overstates. Time left is the
+   * unfinished takes' known length at that speed. Both stay blank until the first take lands.
+   */
+  function paintPace(job, bytes) {
+    const elapsed = (runtime.now() - state.runStart) / 1000;
+    const going = job.phase === 'downloading' && bytes > 0 && elapsed > 0;
+    if (!going) {
+      if (OVER.has(job.phase) || !bytes) set($('#stat-eta .v'), S.unknown);
+      if (!bytes) set($('#stat-speed .v'), S.unknown);
+      return;
+    }
+    const perSecond = bytes / elapsed;
+    let leftBytes = 0;
+    for (const id of job.order) {
+      if (job.clips[id]?.status === 'pending') {
+        leftBytes += (state.facts.get(id)?.duration || 0) * WAV_BYTES_PER_SECOND;
+      }
+    }
+    const left = Math.round(leftBytes / perSecond);
+    set($('#stat-speed .v'), S.view.speed(perSecond / 1e6));
+    set($('#stat-eta .v'), S.view.eta(Math.floor(left / 60), left % 60));
+  }
+
+  const waveState = {
+    ok: 'ok', skipped: 'skip', failed: 'bad', 'not-attempted': 'bad',
+    downloading: 'active', queued: 'queued', waiting: 'queued', 'not-run': 'queued',
+  };
+
+  function paintStage(job) {
+    if (!stageWave) return;
+    const ids = job.order.length ? job.order : [...state.picked];
+    stageWave.set(ids.map((id) => {
+      const c = job.clips[id];
+      return {
+        id,
+        dur: state.facts.get(id)?.duration || 0,
+        state: c ? (waveState[verdictOf(c, job.phase)] || 'queued') : 'queued',
+      };
+    }));
+  }
+
   function paintOutcome(job, dryRun) {
     state.outcome = { job, dryRun };
     const s = summary(job);
+    if (stageWave && !dryRun && !job.fatal && job.phase === 'done' && s.ok === s.selected) stageWave.celebrate();
     const quota = job.fatal ? QUOTA_RE.exec(job.fatal) : null;
 
     const stopText = job.fatal ? STOP_TEXT[job.fatal] : null;
@@ -1028,7 +1544,10 @@ export function createUi({
 
     state.painted.clear();
     state.job = job;
+    state.runStart = runtime.now();
     $('#clips').classList.add('has-run');
+    // The run needs the height, and the verdict column is what the user reads from here on.
+    setFacetsOpen(false);
     show($('#retry-failed'), false);
     show($('#outcome'), false);
     show($('#quota'), false);
@@ -1395,6 +1914,38 @@ export function createUi({
       wireOutput();
       wirePrefs();
       wireResume();
+      const view = document.defaultView;
+      const reduced = view.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const raf = (fn) => view.requestAnimationFrame(fn);
+      const colors = () => {
+        const cs = view.getComputedStyle(document.documentElement);
+        const v = (name) => cs.getPropertyValue(name).trim();
+        return { ghost: v('--line'), bad: v('--bad'), muted: v('--muted'), flash: v('--flash') };
+      };
+      wave = createWave($('#wave'), { raf, reduced, colors });
+      stageWave = createWave($('#stage-wave'), { raf, reduced, colors });
+      const resized = new view.ResizeObserver(() => {
+        wave.redraw();
+        stageWave.redraw();
+      });
+      resized.observe($('#wave'));
+      resized.observe($('#stage-wave'));
+
+      $('#q').addEventListener('input', (e) => {
+        state.filter.q = e.target.value;
+        applyView();
+      });
+      $('#sort').addEventListener('change', (e) => {
+        state.sort = e.target.value;
+        applyView();
+      });
+      $('#facets-toggle').addEventListener('click', () => setFacetsOpen(!state.facetsOpen));
+      $('#filters-clear').addEventListener('click', clearFilters);
+      $('#sel-shown').addEventListener('click', pickShown);
+      $('#sel-one').addEventListener('click', pickOnePerTitle);
+      $('#sel-none').addEventListener('click', pickNone);
+      $('#in-close').addEventListener('click', closeDetails);
+      document.addEventListener('keydown', onKey);
       // The only URL in the app half of the extension lives in suno-client.mjs, which is why this
       // goes through the client rather than naming suno.com here (the zero-URL guard, U-20).
       $('#open-suno').addEventListener('click', () => { client.openSunoTab(); });

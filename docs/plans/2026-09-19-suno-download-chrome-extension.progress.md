@@ -76,6 +76,10 @@
 - 取 token（2026-11-06）：Suno 已無 window.Clerk，前端主 client 打 suno.com/a/，cs-main 在 document_start 觀察 /a/ 與 studio-api 的 Bearer。未登入 bundle 判讀把握高；登入態待 L-1。
 - D7 WAV host：Studio route 的 download_url 是 suno-data-uploads.s3.amazonaws.com（docs/2026-09-suno-download-limits.md 實測）；legacy route 未測。
 
+- 真機實測（2026-11-06，站長授權，Claude in Chrome 在已登入的 Premier 帳號 suno.com 分頁內直接呼叫 API；extension app 頁面 Claude in Chrome 打不開）：cs-main 在已登入頁面確實抓到 token，billing 200。Studio 路徑抓完 34,343,472 bytes RIFF，download_usage 0→0。Legacy 路徑另一首，34,483,372 bytes RIFF，0→1，且在 convert_wav POST 回 204 當下就計數，拿到 URL 與下載檔案都不再變動。兩者 WAV host 都是 suno-data-uploads.s3.amazonaws.com。additional_download_remaining 全程 7 不動。
+- WAV 規格（2026-11-06）：48 kHz／16-bit／立體聲，192,000 B/s（178.6 s 對應 34,343,472 bytes），UI 的容量估算用這個數字。
+- 真實 listing 形狀（2026-11-06）：/api/project/me 的 workspace 沒有 created_at，只有 last_updated_clip（ISO 字串）；clip 有 display_tags、major_model_version、metadata.tags／prompt／negative_tags／control_sliders（style_weight、weirdness_constraint、aug_creativity）／make_instrumental／has_stem／is_remix。fixture 與真實不同，mock 綠燈不代表這些欄位存在。
+
 ## 帶入後續 task 的約束
 - Task 0.3：download.mjs 不得改接 DOWNLOAD_POOL（維持 8）；planFiles 傳 { maxFileChars: 240 - OUT_DIR.length - 5 } 並把 warnings 印成原文；--only "," → [] 仍須以 nothing matched --only 退出（呼叫 applyOnly 前自行守）；matchWorkspace 三種 error 還原成原 console.error + throw 文案。
 - Task 0.3：verifyWav 失敗路徑的 idVerified 恆 false，不代表「有比對且不符」；Node 的 checkQuotaTripwire 外層條件（studio route、!FORCE、TRIPWIRE_AFTER、fired-set）留在呼叫端。
