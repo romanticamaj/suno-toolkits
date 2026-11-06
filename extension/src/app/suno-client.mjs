@@ -227,7 +227,8 @@ export class SunoClient {
       if (seen.hasToken) return this.#attach(user, seen.port);
       answered = seen.answered;
     }
-    if (haveOwn) {
+    // Asked again: the probes above take seconds, and the user may have gone to the tab meanwhile.
+    if (haveOwn && (await this.#ownTabIsOurs())) {
       try {
         await this.#chrome.tabs.reload(this.#ownTabId);
       } catch {
@@ -285,7 +286,8 @@ export class SunoClient {
     // No answer at all means the page is still loading. Sending it back to the start would be how
     // a slow connection never gets there, so only a page that loaded and stayed quiet gets a second
     // go — and that go is a navigation, because reloading a bounced tab reloads the homepage.
-    if (first.answered) {
+    // If the user has gone to the tab it is theirs, so it is watched where it stands.
+    if (first.answered && (await this.#ownTabIsOurs())) {
       try {
         await this.#chrome.tabs.update(id, { url: SUNO_TAB_URL });
       } catch {
@@ -348,7 +350,7 @@ export class SunoClient {
   async #pin(tabId) {
     try {
       await this.#chrome.tabs.update(tabId, { autoDiscardable: false });
-    } catch {}
+    } catch { /* the tab still works; it is only more likely to be discarded */ }
   }
 
   async #attach(tabId, port) {
@@ -391,8 +393,14 @@ export class SunoClient {
     if (this.#tabId === null || !this.#port) return this.#reconnect();
     if ((await this.#ownTabIsOurs()) && this.#tabId === this.#ownTabId) return this.#reloadOwnTab();
 
-    // The user's tab. If it still has a token the 401 was about the one the call left with, and the
-    // page has moved on; if it has none we cannot touch it, so the session has to come from ours.
+    return this.#refreshFromUserTab();
+  }
+
+  /**
+   * If the user's tab still has a token the 401 was about the one the call left with, and the page
+   * has moved on; if it has none we cannot touch it, so the session has to come from ours.
+   */
+  async #refreshFromUserTab() {
     const here = await this.#probe(this.#tabId, STEP_MS);
     if (here.hasToken) return this.#attach(this.#tabId, here.port);
     return this.#useOwnTab({ userTab: this.#tabId, answered: true });
@@ -419,6 +427,8 @@ export class SunoClient {
     if (this.#writes.size) {
       await Promise.race([Promise.allSettled([...this.#writes]), this.#sleep(WRITE_SETTLE_MS)]);
     }
+    // That wait can be long enough for the user to have gone to the tab, which makes it theirs.
+    if (!(await this.#ownTabIsOurs())) return this.#refreshFromUserTab();
     try {
       await this.#chrome.tabs.reload(id);
     } catch {
@@ -468,7 +478,7 @@ export class SunoClient {
       if (port) {
         try {
           port.disconnect();
-        } catch {}
+        } catch { /* already closed, which is all this was for */ }
       }
       if (!reply || !reply.timedOut) await this.#sleep(STEP_MS);
     }
@@ -592,7 +602,7 @@ export class SunoClient {
     if (!port) return;
     try {
       port.disconnect();
-    } catch {}
+    } catch { /* already closed, which is all this was for */ }
     this.#rejectPort(port);
   }
 
@@ -606,7 +616,7 @@ export class SunoClient {
     Promise.allSettled(open).then(() => {
       try {
         port.disconnect();
-      } catch {}
+      } catch { /* already closed, which is all this was for */ }
     });
   }
 

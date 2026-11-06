@@ -40,7 +40,7 @@ test('E-0: the unpacked extension loads, its SW starts, and the mocked suno.com 
     await suno.goto('https://suno.com/create');
     assert.equal(await suno.evaluate(() => typeof window.Clerk), 'undefined');
     await suno.waitForLoadState('load');
-    const signed = mock.requests.find(r => r.path === '/api/mock/page-session');
+    const signed = mock.requests.find(r => r.path === '/a/api/mock/page-session');
     assert.equal(signed?.headers.authorization, `Bearer ${mock.lastToken()}`);
 
     const billing = await suno.evaluate(

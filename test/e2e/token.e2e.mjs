@@ -9,7 +9,11 @@
  *
  * The mock serves no window.Clerk unless asked, and sends its signed request from an inline script
  * while the document is still parsing, so a cs-main injected any later than document_start fails
- * here the way it would fail on the real site.
+ * here the way it would fail on the real site. Its request has the real app's shape and goes where
+ * the real app's go, to the same-origin proxy under suno.com/a/.
+ *
+ * The first load in each test is not this file's doing: see dismissInstallPage in _harness.mjs,
+ * which explains why the install page reaches the real suno.com before the mock is in place.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,6 +26,7 @@ const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', i
 
 const LAKESIDE = 'Lakeside Nocturne';
 const API = 'https://studio-api-prod.suno.com/api';
+const SITE_API = 'https://suno.com/a/api';
 
 async function openSuno(h) {
   const suno = await h.context.newPage();
@@ -108,8 +113,12 @@ test('E-8: a full export finishes 3/3 on a page with no window.Clerk, signed wit
 
 for (const [name, options] of [
   ['XMLHttpRequest', { pageTransport: 'xhr' }],
+  ['fetch(new Request(url), { headers: new Headers() }), as the real app does', { headersForm: 'bundle' }],
+  ['fetch with a plain object', { headersForm: 'object' }],
   ['fetch with a Headers object', { headersForm: 'headers' }],
+  ['fetch with a Headers object from another frame', { headersForm: 'foreignHeaders' }],
   ['fetch with an array of pairs', { headersForm: 'array' }],
+  ['fetch with a Map', { headersForm: 'map' }],
   ['fetch(new Request(...))', { headersForm: 'request' }],
 ]) {
   test(`E-8: a token sent with ${name} is captured`, async () => {
@@ -168,12 +177,74 @@ test('E-8: the newest token wins, either API host counts, and a Bearer sent anyw
   }
 });
 
-// ───────────────────────────────────────────── the wrapper must not be there
-
-test('E-8: wrapping fetch and XHR changes nothing the page can observe', async () => {
+test('E-8: on suno.com only /a/ is the API, a relative URL counts, and no other host does', async () => {
   const h = await launchWithExtension({ outMode: 'opfs' });
   try {
-    await installMockSuno(h.context, { fixturesDir });
+    const mock = await installMockSuno(h.context, { fixturesDir });
+    // Neither of these may leave the machine, even with a fake token on it.
+    await h.context.route('https://clerk.suno.com/**', (route) => route.abort());
+    await h.context.route('https://example.invalid/**', (route) => route.abort());
+    const suno = await openSuno(h);
+    const app = await openApp(h);
+    const send = (url, token, how) => suno.evaluate(async ([url, token, how]) => {
+      const Authorization = `Bearer ${token}`;
+      if (how === 'xhr') {
+        await new Promise((done) => {
+          const x = new XMLHttpRequest();
+          x.onloadend = done;
+          x.open('GET', url);
+          x.setRequestHeader('Authorization', Authorization);
+          x.send();
+        });
+      } else if (how === 'request') {
+        await fetch(new Request(url), { headers: new Headers({ Authorization }) }).catch(() => {});
+      } else {
+        await fetch(url, { headers: { Authorization } }).catch(() => {});
+      }
+    }, [url, token, how]);
+
+    assert.equal(await bridgeToken(app), mock.lastToken());
+
+    let serial = 100;
+    for (const [url, how] of [
+      [`${SITE_API}/x`, 'request'],
+      [`${SITE_API}/x`, 'fetch'],
+      [`${SITE_API}/x`, 'xhr'],
+      ['/a/api/x', 'request'],
+      ['/a/api/x', 'fetch'],
+      ['/a/api/x', 'xhr'],
+    ]) {
+      const token = fakeJwt({ serial: ++serial });
+      await send(url, token, how);
+      assert.equal(await bridgeToken(app), token, `${how} ${url}`);
+    }
+    const kept = await bridgeToken(app);
+
+    for (const url of [
+      '/foo',
+      'https://suno.com/foo',
+      'https://suno.com/a',
+      'https://suno.com/about/',
+      'https://suno.com/a/../foo',
+      'https://clerk.suno.com/a/api/x',
+      'https://example.invalid/a/api/x',
+    ]) {
+      for (const how of ['fetch', 'request', 'xhr']) {
+        await send(url, fakeJwt({ serial: ++serial }), how);
+        assert.equal(await bridgeToken(app), kept, `${how} ${url}`);
+      }
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+// ───────────────────────────────────────────── the wrapper must not be there
+
+test('E-8: wrapping fetch and XHR leaves the page\'s requests, results and errors as they were', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    const mock = await installMockSuno(h.context, { fixturesDir });
     const suno = await h.context.newPage();
     const pageErrors = [];
     suno.on('pageerror', (e) => pageErrors.push(String(e)));
@@ -214,6 +285,10 @@ test('E-8: wrapping fetch and XHR changes nothing the page can observe', async (
         badHeaders: await outcome(() => fetch(`${API}/billing/info/`, { headers: [['only-a-name']] })),
         throwingInit: await outcome(() => fetch(`${API}/billing/info/`, { get headers() { throw new RangeError('from the page'); } })),
         odd: await outcome(async () => (await fetch({ toString: () => `${API}/billing/info/` })).status),
+        // An iterator can be read once. If observing reads it, the page's request loses its headers.
+        oneShot: await outcome(async () => (await fetch('/a/api/one-shot', {
+          headers: (function* () { yield ['x-one-shot', 'kept']; })(),
+        })).status),
         xhrThis,
         xhrBadThis: await outcome(() => XMLHttpRequest.prototype.open.call({}, 'GET', '/')),
         xhrSendBeforeOpen: await outcome(() => new XMLHttpRequest().send()),
@@ -234,6 +309,8 @@ test('E-8: wrapping fetch and XHR changes nothing the page can observe', async (
     assert.equal(seen.badHeaders.name, 'TypeError');
     assert.deepEqual(seen.throwingInit, { name: 'RangeError', message: 'from the page' });
     assert.deepEqual(seen.odd, { ok: 200 });
+    assert.deepEqual(seen.oneShot, { ok: 200 });
+    assert.equal(mock.requests.find(r => r.path === '/a/api/one-shot').headers['x-one-shot'], 'kept');
     assert.deepEqual(seen.xhrThis, { opened: true, set: true, sent: true, status: 200, body: true });
     assert.equal(seen.xhrBadThis.name, 'TypeError');
     assert.equal(seen.xhrSendBeforeOpen.name, 'InvalidStateError');

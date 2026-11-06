@@ -1,6 +1,6 @@
 # Privacy Policy — WAV Exporter for Suno
 
-**Effective date: 2026-09-19**
+**Effective date: 2026-11-06**
 
 This policy describes the Chrome extension *WAV Exporter for Suno*. The English text is
 authoritative; a 繁體中文 translation follows it.
@@ -26,16 +26,17 @@ The extension works by acting on your behalf in your own browser, using the sess
 already signed in with on suno.com.
 
 - A content script running on suno.com observes the requests Suno's own page sends to Suno's API,
-  and reads the session token those requests carry in their `Authorization` header. It looks at
-  the destination of the page's requests only to recognise those; it does not read their content,
-  and it does not change them.
+  meaning those to `suno.com/a/` and to `studio-api-prod.suno.com`, and reads the session token
+  they carry in their `Authorization` header; the page does not hand the token to extensions
+  directly. It looks at the destination of the page's requests only to recognise those; it does
+  not read their content, and it does not change them.
 - The token is **kept only in that page's memory**, for as long as the page is open. For each API
   call it is read from there and attached to that call, and the extension's own page receives it
   only momentarily, to confirm that one exists. It is never written to `chrome.storage`, never
   written to IndexedDB, never written to a file, never logged to the console, and never sent
   anywhere other than Suno.
-- Calls are issued from inside the suno.com page, so they carry the same origin and the same
-  headers as Suno's own web app.
+- Calls go to Suno's own API at `studio-api-prod.suno.com` and are issued from inside the suno.com
+  page, so they carry suno.com as their origin.
 
 The token is used only to call Suno's API on your behalf, for these four things:
 
@@ -135,7 +136,7 @@ around any part of what your plan allows.
 
 # 隱私權政策 — WAV Exporter for Suno（繁體中文譯本）
 
-**生效日期：2026-09-19**
+**生效日期：2026-11-06**
 
 本譯本供參考；若與上方英文版有出入，以英文版為準。
 
@@ -157,13 +158,15 @@ https://github.com/romanticamaj/suno-toolkits/issues 開 issue，這是本擴充
 
 擴充功能是在你自己的瀏覽器裡，用你已經登入的 suno.com session 代你操作。
 
-- 在 suno.com 上執行的 content script 會在頁面內觀察 Suno 自己的頁面送往 Suno API 的請求，讀取
-  這些請求的 `Authorization` 標頭所帶的 session token。它只看頁面請求的目的地以辨認這些請求，
+- 在 suno.com 上執行的 content script 會在頁面內觀察 Suno 自己的頁面送往 Suno API 的請求（也就是
+  送往 `suno.com/a/` 與 `studio-api-prod.suno.com` 的請求），讀取這些請求的 `Authorization` 標頭
+  所帶的 session token；頁面不會直接把 token 交給擴充功能。它只看頁面請求的目的地以辨認這些請求，
   不讀取請求內容，也不修改請求。
 - token **只保留在該頁面的記憶體中**，頁面開著時才存在。每次 API 呼叫時從那裡讀出、附在該次呼叫
   上；擴充功能自己的頁面只會短暫收到它，用來確認 token 存在。不會寫進 `chrome.storage`、不會寫進
   IndexedDB、不會寫成檔案、不會輸出到 console，也不會送往 Suno 以外的地方。
-- 請求是從 suno.com 頁面內發出的，因此帶的來源與標頭與 Suno 官方網頁前端相同。
+- 呼叫是送往 Suno 自己位於 `studio-api-prod.suno.com` 的 API，並從 suno.com 頁面內發出，因此來源是
+  suno.com。
 
 token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 

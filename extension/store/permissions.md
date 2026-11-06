@@ -34,16 +34,19 @@ No token, no credential and no song content is ever placed in storage.
 Two content scripts are injected into suno.com, and they are the only way the extension reaches
 Suno:
 
-- One observes the requests Suno's own page sends to Suno's API and reads the session token they
-  carry in their `Authorization` header, which is the user's existing session; Suno's page no longer
-  offers it any other way. To do that it runs at `document_start` in the page's own world, and
-  observes `fetch` and `XMLHttpRequest` without changing what they do: every request goes out and
-  comes back as the page made it. It looks at nothing but the destination of a request until that
-  is Suno's API, and at nothing but that one header after. The token is kept in that page's memory
-  only, is never stored or logged, and is never sent anywhere but Suno.
+- One observes the requests Suno's own page sends to Suno's API, meaning those to `suno.com/a/`
+  and to `studio-api-prod.suno.com`, and reads the session token they carry in their
+  `Authorization` header, which is the user's existing session; the page does not hand it to
+  extensions directly. To do that it runs at `document_start` in the page's own world, and observes
+  `fetch` and `XMLHttpRequest` without changing what they do: every request goes out and comes
+  back as the page made it. It looks at nothing but the destination of a request until that is
+  Suno's API, and at nothing but that one header after. The token is kept in that page's memory
+  only, is never stored or logged, and is never sent anywhere but Suno. Scripts in that page
+  already hold this session, so the content script's message channel, which answers only messages
+  from the same window, adds no exposure beyond what the page already has.
 - The other issues the API calls to `studio-api-prod.suno.com` from within that page, so they carry
-  the same origin, referer and headers as Suno's own web app. Because the requests originate in a
-  suno.com frame, the extension needs **no host permission for `studio-api-prod.suno.com` at all**.
+  suno.com as their origin. Because the requests originate in a suno.com frame, the extension needs
+  **no host permission for `studio-api-prod.suno.com` at all**.
 
 The calls made are: list the user's workspaces and songs, start the WAV render for the songs the
 user selected, fetch the download link for each finished WAV, and read the account's plan and
@@ -114,13 +117,12 @@ This URL only works once the repository is public. See `README.md` in this direc
 Short answers, in case the review comes back with a question:
 
 - **Why does it need the user's session token?** Because it acts as the signed-in user against
-  Suno's own API, exactly as Suno's own web page does. There is no other way to list the user's own
-  songs or obtain their download links.
-- **Why does it wrap `fetch` and `XMLHttpRequest`?** Suno's page no longer exposes the session
-  token, and its own requests are the only place the token appears. The wrappers observe; they
-  change no argument, return value or error, and a failure inside them cannot stop the page's
-  request. The token they see stays in that page's memory.
-- **Does it circumvent anything?** No. It calls Suno's documented endpoints with the user's own
+  Suno's own API. There is no other way to list the user's own songs or obtain their download links.
+- **Why does it wrap `fetch` and `XMLHttpRequest`?** The page does not hand the session token
+  to extensions directly; it is carried on the page's own requests to Suno's API. The wrappers
+  observe; they change no argument, return value or error, and a failure inside them cannot stop
+  the page's request. The token they see stays in that page's memory.
+- **Does it circumvent anything?** No. It calls Suno's own API with the user's own
   credentials, and it has no "force" or "bypass" option of any kind. It reads the account's
   download allowance and, on the counted (legacy) download route, refuses to start a batch larger
   than what remains; on the Studio route it re-reads that counter as the first files land and stops

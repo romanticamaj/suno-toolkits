@@ -96,7 +96,7 @@
 
 ### 3.2 Suno API 認證：content script 代理，不是 extension 直接打
 - **選了：** manifest `content_scripts` 兩支，皆 `matches: ["https://suno.com/*"]`：
-  - `cs-main.js`（`world: "MAIN"`、`run_at: "document_start"`）：Suno 的 build 已不提供 `window.Clerk`（2026-09-23 起，`3c98d2c`），但 app 仍用 `Authorization: Bearer <jwt>` 簽每個 studio-api 請求（實測 TTL 3600 s）。所以在頁面任何請求之前以 Proxy 包住 `window.fetch` 與 `XMLHttpRequest.prototype.open/setRequestHeader/send`，只**觀察**送往 `studio-api-prod.suno.com`（含 alias `studio-api.prod.suno.com`）的 bearer，最新值留在 closure 變數；回應 `window.postMessage` 的 `{__sunoWav:'req', op:'token', id}`：`window.Clerk` 有值優先（留給它回來的那天），否則給抓到且離過期超過 30 s 的值，都沒有回 `no-session`。包裝不得改變頁面行為（`this`、參數、回傳、例外皆原樣，觀察邏輯全程 try/catch）。
+  - `cs-main.js`（`world: "MAIN"`、`run_at: "document_start"`）：Suno 的 build 已不提供 `window.Clerk`（2026-09-23 起，`3c98d2c`），但 app 仍用 `Authorization: Bearer <jwt>` 簽自己的 API 請求（實測 TTL 3600 s），主要送往同源代理 `suno.com/a/`（見 §8 的 bundle 實測），studio-api 繼續觀察。所以在頁面任何請求之前以 Proxy 包住 `window.fetch` 與 `XMLHttpRequest.prototype.open/setRequestHeader/send`，只**觀察**送往 `https://suno.com/a/` 與 `studio-api-prod.suno.com`（含 alias `studio-api.prod.suno.com`）的 bearer（suno.com 其他路徑不看），最新值留在 closure 變數；回應 `window.postMessage` 的 `{__sunoWav:'req', op:'token', id}`：`window.Clerk` 有值優先（留給它回來的那天），否則給抓到且離過期超過 30 s 的值，都沒有回 `no-session`。包裝不得改變頁面行為（`this`、參數、回傳、例外皆原樣，觀察邏輯全程 try/catch）。
   - `cs-bridge.js`（ISOLATED、`run_at: "document_idle"`）：接受 app 分頁的 `chrome.tabs.connect(tabId, {name:'suno-wav-bridge'})` port；處理 `ping`（回 `hasToken` 布林）/ `token` / `api {path, init}`；`api` 用 C18 的 header 對 `https://studio-api-prod.suno.com` 發 fetch，回 `{status, json|text}`。
   - app 端 `SunoClient`：找現有 suno.com 分頁（`chrome.tabs.query({url:'https://suno.com/*'})`），給它約 3 s 回報 `hasToken`。**使用者的分頁絕不 reload、導向或關閉**，所以 ping 不到（extension 載入前就開的分頁沒有 content script）或沒有 token 時，開自己的背景分頁 `chrome.tabs.create({url:'https://suno.com/create', active:false})` 並 `chrome.tabs.update(tabId, {autoDiscardable:false})`；只有自己開的分頁可以 reload。自己的分頁最多等約 15 s、兩次載入（第二次重新導向 `/create`，對應 `settleLogin`，因為第一次可能被彈到行銷首頁），仍無 token 就關掉，並維持 `not-logged-in` 語意。長批次遇到過期：`apiRetry` 拿到 401／no-token 時，所有呼叫共用一個 refresh；自己的分頁 reload 一次，使用者的分頁改開自己的分頁；被這次 reload 切斷的 in-flight GET 重送一次，POST（`convert_wav`）不重送，但 reload 前會先等它結束（有上限）。
 - **為什麼：** (1) 這正是 Node 版 `api()` 的做法（在 suno.com 頁面裡 fetch，token 不離開瀏覽器）；(2) 不需要 studio-api 的 host permission，manifest 更小；(3) 請求的 Origin 是 `https://suno.com`，與官方前端一致，不用賭 studio-api 是否接受 `chrome-extension://` Origin；(4) token 是頁面自己簽請求用的那一個，MAIN world 每次都給最新看到的值。
@@ -744,7 +744,7 @@ export async function installMockSuno(context, { fixturesDir, wavSeconds = 2, lo
 })();
 ```
 
-**cs-bridge.js** 要點：`chrome.runtime.onConnect` 過濾 `port.name`；`askToken()` 以隨機 id postMessage 並等對應回應（8 s timeout）；`api(path, init)`：先 `askToken()`，組 C18 header，`fetch('https://studio-api-prod.suno.com' + path, { ...init, headers })`，依協定回 `result`。不快取 token（Clerk 60 s 一換，MAIN world 端 `getToken()` 本身有快取）。
+**cs-bridge.js** 要點：`chrome.runtime.onConnect` 過濾 `port.name`；`askToken()` 以隨機 id postMessage 並等對應回應（8 s timeout）；`api(path, init)`：先 `askToken()`，組 C18 header，`fetch('https://studio-api-prod.suno.com' + path, { ...init, headers })`，依協定回 `result`。不快取 token（現況：`cs-main.js` 每次回最新觀察到的 bearer，實測 TTL 3600 s；原「Clerk 60 s 一換」已不適用，見 §3.2）。
 
 - [ ] **Step 1: E2E 測試 `bridge.e2e.mjs`** — 用 harness 開 mock suno.com 分頁，再開 app 分頁，在 app 分頁 `page.evaluate` 直接用 `chrome.tabs.connect` 測三個 op：`ping` 回 version；`token` 回 `'test-token'`；`api('/api/billing/info/')` 回 fixture，且 mock 記錄到的 header 有 `authorization: Bearer test-token`、`device-id`、`browser-token`（可 JSON.parse、內含 base64 timestamp）。再測 `loggedIn:false` 時 `token` 回 `{error:'no-token'}`。
 - [ ] **Step 2: FAIL** → **Step 3: 實作** → **Step 4: 綠**
@@ -1106,7 +1106,7 @@ export async function run(job, deps, { onChange })
 | **可讀性** | 不壓縮、不混淆；zip = 原始碼 | 1.2 |
 | **content script 在 MAIN world 包住 `fetch`／XHR 以觀察頁面自己送往 Suno API 的 token** | 只在 suno.com；只看 Suno API 的 `Authorization`；只觀察不改變行為；只回應同 window 的訊息；隱私權政策與 permissions.md 明寫 | 2.1, 6.2, 7.1 |
 | **未經同意的資料收集** | 首次開啟 app 顯示一段「本工具會做什麼」+「我了解」按鈕（存 storage 旗標）——**已決定：做**（§0 原則 3） | 4.3 |
-| **Suno ToS（scraping／非官方管道）** | 站長已接受此風險（§0）。技術面把「跟官方網頁完全一樣」做實：只用官方前端使用的 endpoint、header 與 Origin（C10、C11、C18）；計費路徑不繞過（§0 原則 1、2）；只碰自己的資料且不外傳（§0 原則 3）；listing 與隱私權政策明寫這三點。收到 Suno 或 Google 的下架通知時：先下架、再協商，不對抗 | 2.1, 2.2, 6.2 |
+| **Suno ToS（scraping／非官方管道）** | 站長已接受此風險（§0）。技術面把「跟官方網頁完全一樣」做實：只用 Suno 自己的 API、C18 的 header 與 suno.com 的 Origin（C10、C11、C18；官方前端現在主要走 `suno.com/a/`，見 §8）；計費路徑不繞過（§0 原則 1、2）；只碰自己的資料且不外傳（§0 原則 3）；listing 與隱私權政策明寫這三點。收到 Suno 或 Google 的下架通知時：先下架、再協商，不對抗 | 2.1, 2.2, 6.2 |
 | **審核時間** | 提交前跑完 pre-flight（測試計畫 P 段）；預留一週 | /goal 最終 gate |
 | **待驗證的技術事實可能推翻設計** | D3（CSP）、D7（S3 host）、FSA 持久權限；每項都有後備並寫在 §3 | 2.3, 5.3 |
 
@@ -1122,3 +1122,4 @@ export async function run(job, deps, { onChange })
 - 2026-09-19 初版（Fable 5.1 規劃）。
 - 2026-09-19 站長決策：公開上架、接受 ToS 風險；新增 §0 三條原則；extension 移除 force（C9、C15、Task 4.2）；Task 4 加設計要求與 `extension/DESIGN.md`；§6 同意畫面改為「做」並新增 ToS 列。實作中若推翻 §3 任何決策，在此加一行並更新對應 task。
 - 2026-11-06 Suno 移除 `window.Clerk`，§3.2 改為在 `document_start` 觀察頁面自己的請求取 bearer token；`SunoClient` 改為絕不動使用者分頁、需要時開自己的背景分頁（Task 7.1）。Task 1.3／2.1 內文保留當時的 Clerk 寫法作為歷史紀錄，現況以 §3.2 為準。
+- 2026-11-06 未登入讀 Suno bundle 並實測（Task 7.1 第 2 輪）：主 API client 是 openapi-fetch，`baseUrl: "https://suno.com/a"`，呼叫形狀是全域 `fetch(new Request(url), {...init, headers: new Headers(...)})`，`Authorization` 在此加上，約 352 個呼叫點；未登入頁面 12 秒內 `studio-api*` 0 次、`suno.com/a/api/...` 4 次；`studio-api-prod` 上唯一簽章呼叫在 `/sw.js`（Mango DRM），`cs-main.js` 看不到。因此 `cs-main.js` 改為同時觀察 `https://suno.com/a/`（不放寬到整個 suno.com）與兩個 studio-api host。`lib/session.mjs` 的 `watchForToken` 不濾 host，Node 版不受影響。`studio-api-prod` 的 preflight 對 `Origin: https://suno.com` 仍允許 authorization、Device-Id、Browser-Token，所以 bridge 繼續打 studio-api。對外文件不再寫「與 Suno 網頁相同的端點」，改寫「Suno 自己的 API」。§0 原則 1 的「官方前端也在用的路徑」是站長決策原文，保留未改，現況以本條為準。

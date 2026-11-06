@@ -20,9 +20,15 @@ import { makeWav } from '../helpers/make-wav.mjs';
 export const studioReadyUrl = id => `https://suno-data-uploads.s3.amazonaws.com/wav/${id}.wav`;
 const STUDIO_READY_URL = studioReadyUrl;
 
-/** Where the mocked page sends its own signed request. Answered with `{}`; only the header matters. */
-const PAGE_REQUEST_PATH = '/api/mock/page-session';
-const PAGE_REQUEST_URL = `https://studio-api-prod.suno.com${PAGE_REQUEST_PATH}`;
+/**
+ * Where the mocked page sends its own signed request, which is where the real app sends them: the
+ * same-origin proxy under suno.com/a/. Answered with `{}`; only the header matters. The extension's
+ * own calls still go to studio-api, so the two hosts are mocked separately on purpose.
+ */
+export const PAGE_REQUEST_PATH = '/a/api/mock/page-session';
+const PAGE_REQUEST_URL = `https://suno.com${PAGE_REQUEST_PATH}`;
+/** The same path on studio-api, which cs-main still watches. */
+const STUDIO_PAGE_REQUEST_PATH = '/api/mock/page-session';
 
 /** What a mocked `window.Clerk` answers, for the one branch that still looks for it. */
 export const CLERK_TOKEN = 'clerk-session-token';
@@ -77,9 +83,14 @@ function pageRequestScript({ token, transport, headersForm }) {
     return `const x = new XMLHttpRequest(); x.open('GET', ${url}); x.setRequestHeader('Authorization', ${auth}); x.send();`;
   }
   const calls = {
+    // What the real app's openapi-fetch client does at its ~350 call sites, read out of the bundle.
+    bundle: `fetch(new Request(${url}), { headers: new Headers({ Authorization: ${auth} }) })`,
     object: `fetch(${url}, { headers: { Authorization: ${auth} } })`,
     array: `fetch(${url}, { headers: [['authorization', ${auth}]] })`,
+    map: `fetch(${url}, { headers: new Map([['Authorization', ${auth}]]) })`,
     headers: `fetch(${url}, { headers: new Headers({ Authorization: ${auth} }) })`,
+    foreignHeaders: `const f = document.createElement('iframe'); document.body.append(f);`
+      + ` fetch(${url}, { headers: new f.contentWindow.Headers({ Authorization: ${auth} }) })`,
     request: `fetch(new Request(${url}, { headers: { Authorization: ${auth} } }))`,
   };
   if (!calls[headersForm]) throw new Error(`mock-suno: unknown headersForm ${JSON.stringify(headersForm)}`);
@@ -108,7 +119,8 @@ function sunoHtml({ pageScript, clerk }) {
  *   engine's render wait (C5) without a 20-minute test.
  * @param {boolean} [o.loggedIn]        false serves a page that makes no signed request at all
  * @param {'fetch'|'xhr'} [o.pageTransport]  how the page sends its signed request
- * @param {'object'|'array'|'headers'|'request'} [o.headersForm]  the shape of fetch's headers
+ * @param {'bundle'|'object'|'array'|'map'|'headers'|'foreignHeaders'|'request'} [o.headersForm]
+ *   the shape of fetch's headers; 'bundle' is the real app's
  * @param {number} [o.tokenExpiresIn]   seconds the page's token has to live, for staging an expiry
  * @param {boolean} [o.clerk]           also define window.Clerk, which the real site no longer does
  * @param {((n:number)=>object|null)} [o.billingBehaviour]  return `{ __http: 401 }` to fail the
@@ -135,7 +147,7 @@ export async function installMockSuno(context, {
   completeAfterListCalls = null,
   loggedIn = true,
   pageTransport = 'fetch',
-  headersForm = 'object',
+  headersForm = 'bundle',
   tokenExpiresIn = 3600,
   clerk = false,
   billingBehaviour = null,
@@ -182,6 +194,7 @@ export async function installMockSuno(context, {
   await context.route('https://suno.com/**', async (route) => {
     const url = new URL(route.request().url());
     record(route.request(), url);
+    if (url.pathname.startsWith('/a/')) return json(route, {});
     // A new token per page load, the way a real load would be handed the current one. Anything but
     // a navigation (a favicon, a real page's script chunks) is not a load and mints nothing.
     let pageScript = null;
@@ -199,7 +212,7 @@ export async function installMockSuno(context, {
     const p = url.pathname;
     const page = Number(url.searchParams.get('page') || '1');
 
-    if (p === PAGE_REQUEST_PATH) return json(route, {});
+    if (p === STUDIO_PAGE_REQUEST_PATH) return json(route, {});
 
     if (p === '/api/billing/info/') {
       billingCalls += 1;

@@ -24,7 +24,7 @@ section in `permissions.md`, that neither listing implies Suno endorses this or 
 are without limit, that the policy names the real storage and the real hosts, and that the name and
 short description fit Chrome's silent 45- and 132-character truncation.
 
-## Three things the site owner has to decide before submitting
+## Four things the site owner has to decide before submitting
 
 1. **Is the repository public?** The privacy policy URL
    (`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`)
@@ -45,6 +45,12 @@ short description fit Chrome's silent 45- and 132-character truncation.
    extension never forces anything. **Suggested: remove it from both listings and keep it where it
    belongs**, in `docs/2026-09-suno-download-limits.md`. Not decided here — the sentence is still
    in both files.
+4. **Does the privacy practices form still answer *No* to Authentication information?** The table
+   in `permissions.md` says *No* because the token never leaves the browser for anywhere but Suno.
+   But the extension does now read a session credential out of the page's requests, and a reviewer
+   comparing that sentence in the privacy policy with a *No* on the form can read it as an
+   undisclosed collection, which is a rejection reason. Ticking *Yes* is the cautious reading, at
+   the cost of a stricter-looking listing. Not decided here — the table still says *No*.
 
 ## Submitting
 

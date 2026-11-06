@@ -51,7 +51,7 @@ export const en = {
    */
   consent: {
     title: 'What this tool does',
-    p1: 'On suno.com it reads the session token Suno\'s own page sends to Suno\'s API, and uses it to call that same API on your behalf, to list your songs and get their download links. The token stays in that page\'s memory: it is not stored, not logged, and not sent anywhere but Suno.',
+    p1: 'On suno.com it reads the session token Suno\'s own page sends to Suno\'s API, and uses it to call Suno\'s API on your behalf, to list your songs and get their download links. The token stays in that page\'s memory: it is not stored, not logged, and not sent anywhere but Suno.',
     p2: 'It opens one suno.com tab to do that. You can close it when the export is done.',
     p3: 'It writes the WAV files and their JSON sidecars into the folder you choose, and nowhere else.',
     p4: 'It keeps your download progress on this machine only. Nothing is sent anywhere but Suno.',
@@ -346,7 +346,7 @@ export const zh_TW = {
 
   consent: {
     title: '本工具會做什麼',
-    p1: '在 suno.com 頁面內，讀取 Suno 自己的頁面送往 Suno API 的 session token，用它代你呼叫同一個 API，取得你的歌曲清單與下載連結。token 只留在該頁面的記憶體：不寫入儲存、不記錄，也不會送往 Suno 以外的地方。',
+    p1: '在 suno.com 頁面內，讀取 Suno 自己的頁面送往 Suno API 的 session token，用它代你呼叫 Suno 的 API，取得你的歌曲清單與下載連結。token 只留在該頁面的記憶體：不寫入儲存、不記錄，也不會送往 Suno 以外的地方。',
     p2: '為此會開一個 suno.com 分頁。匯出結束後你可以關掉它。',
     p3: '把 WAV 與對應的 JSON 檔寫進你選的資料夾，不會寫到別的地方。',
     p4: '下載進度只保存在這台電腦上。除了 Suno 以外，不會把任何資料傳到別處。',

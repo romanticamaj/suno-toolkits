@@ -1,10 +1,10 @@
 /**
  * MAIN-world content script. Its entire job is to hand out the page's session token.
  *
- * Suno's build no longer exposes a session object on the page, so there is nothing to ask; but the
- * app still signs every call to Suno's own API with `Authorization: Bearer <jwt>`. So this script
- * watches those calls go by and keeps the newest token. That has two consequences for how it is
- * loaded and written:
+ * Suno's build does not expose a session object on the page, so there is nothing to ask; but the
+ * app signs its calls to Suno's own API with `Authorization: Bearer <jwt>`. Those calls go to the
+ * same-origin proxy under suno.com/a/, and studio-api is Suno's API too. So this script watches
+ * both and keeps the newest token. That has two consequences for how it is loaded and written:
  *
  *   - It has to run at document_start, in the page's own world, so that it is in place before the
  *     app's first request. An ISOLATED script has its own copy of fetch and would see nothing.
@@ -22,6 +22,9 @@
 (() => {
   // Host names and not URLs: both spellings have been seen for Suno's API.
   const API_HOSTS = ['studio-api-prod.suno.com', 'studio-api.prod.suno.com'];
+  // The app's API client calls this proxy. The rest of suno.com is not the API and is not watched.
+  const SITE_HOST = 'suno.com';
+  const SITE_API_PATH = '/a/';
   // A token this close to expiring would die in flight; better to report none and get a new one.
   const EXPIRY_MARGIN_MS = 30000;
 
@@ -29,7 +32,9 @@
 
   const isSunoApi = (url) => {
     const u = new URL(url, location.href);
-    return u.protocol === 'https:' && API_HOSTS.includes(u.hostname);
+    if (u.protocol !== 'https:') return false;
+    if (u.host === SITE_HOST) return u.pathname.startsWith(SITE_API_PATH);
+    return API_HOSTS.includes(u.hostname);
   };
 
   /** Milliseconds, or 0 for anything that is not a JWT with an `exp`: we could not tell it is live. */
@@ -51,11 +56,9 @@
 
   /** The Authorization value out of any shape `fetch` accepts for its headers. */
   const authorizationIn = (headers) => {
-    if (!headers) return null;
-    if (headers instanceof Headers) return headers.get('authorization');
-    const entries = Array.isArray(headers) ? headers : Object.entries(headers);
-    const hit = entries.find((pair) => String(pair[0]).toLowerCase() === 'authorization');
-    return hit ? hit[1] : null;
+    // An iterator can only be read once, and that one read belongs to the page's own request.
+    if (!headers || typeof headers.next === 'function') return null;
+    return new Headers(headers).get('authorization');
   };
 
   const watch = (owner, name, observe) => {

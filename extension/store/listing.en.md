@@ -43,8 +43,7 @@ What you get:
 - English and 繁體中文 interface.
 
 How it works, in one paragraph: the extension uses the Suno session you are already signed in with
-in the same browser, and calls Suno's own API from a suno.com tab — the same endpoints the Suno web
-app itself uses, billed the way Suno bills them. It sends nothing anywhere else. There is no
+in the same browser, and calls Suno's own API from a suno.com tab, billed the way Suno bills it. It sends nothing anywhere else. There is no
 account, no server and no analytics. Your songs are written only to the folder you chose. See the
 privacy policy for exactly what is stored and where.
 

@@ -819,6 +819,77 @@ test('a tab of ours the user has switched to counts as theirs on the next connec
   assert.deepEqual(h.calls.reload, []);
 });
 
+// The check that decided to reload can be seconds old by the time the reload happens, and the user
+// may have gone to the tab in between. Each of these moves them there at the last possible moment.
+
+test('a tab the user switches to while we probe it is not reloaded on the way to a new tab', async () => {
+  let armed = false;
+  const { h, bridges } = await onOwnTab((base) => (msg, port) => {
+    if (armed && msg.op === 'ping' && port.tabId === OWN_TAB) h.chrome.tabs.get(OWN_TAB).then((t) => { t.active = true; });
+    return base(msg, port);
+  });
+  bridges[OWN_TAB] = 'tokenless';
+  const create = h.chrome.tabs.create;
+  h.chrome.tabs.create = async (o) => {
+    h.nextTabId = 100;
+    bridges[100] = 'token';
+    return create(o);
+  };
+  armed = true;
+  await h.client.connect();
+  assert.equal(h.client.tabId, 100);
+  assert.deepEqual(h.calls.reload, []);
+  assert.deepEqual(h.calls.remove, []);
+});
+
+test('a tab the user switches to during its first load is not sent back to /create', async () => {
+  const bridges = { [OWN_TAB]: 'tokenless' };
+  const h = connected({
+    handler: (msg, port) => {
+      if (msg.op === 'ping') h.chrome.tabs.get(OWN_TAB).then((t) => { t.active = true; });
+      return bridgeOf(bridges)(msg, port);
+    },
+    state: { noTabs: true },
+  });
+  await h.client.connect();
+  assert.deepEqual(h.calls.update.filter(([, p]) => p.url), []);
+  assert.deepEqual(h.calls.remove, []);
+});
+
+test('a tab the user switches to while our reload waits for a POST is not reloaded', async () => {
+  let answerPost = null;
+  const { h, bridges } = await onOwnTab((base) => (msg, port) => {
+    if (msg.op === 'api' && msg.path === '/convert/') {
+      answerPost = () => port.emit({ id: msg.id, result: {} });
+      return undefined;
+    }
+    return base(msg, port);
+  });
+  const create = h.chrome.tabs.create;
+  h.chrome.tabs.create = async (o) => {
+    h.nextTabId = 100;
+    bridges[100] = 'token';
+    return create(o);
+  };
+  const post = h.client.apiRetry('/convert/', { method: 'POST' });
+  await tick();
+  bridges[OWN_TAB] = 'tokenless';
+  // The first look at the tab says it is ours, which is what starts the wait. The user arrives
+  // during that wait, so only a second look can know.
+  const get = h.chrome.tabs.get;
+  h.chrome.tabs.get = async (id) => {
+    const tab = await get(id);
+    h.chrome.tabs.get = get;
+    setTimeout(() => { tab.active = true; answerPost(); }, 0);
+    return tab;
+  };
+  h.slowSleep.on = true;
+  assert.deepEqual(await h.client.apiRetry('/other/'), { from: 100, path: '/other/' });
+  assert.deepEqual(await post, {});
+  assert.deepEqual(h.calls.reload, []);
+  assert.deepEqual(h.calls.remove, []);
+});
+
 test('a reload that fails because our tab has gone falls back to finding a tab again', async () => {
   const { h, bridges } = await onOwnTab();
   bridges[OWN_TAB] = 'tokenless';
