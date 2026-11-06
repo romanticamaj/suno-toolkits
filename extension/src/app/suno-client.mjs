@@ -500,6 +500,9 @@ export class SunoClient {
       waiter.resolve(msg);
     });
     port.onDisconnect.addListener(() => {
+      // Read so Chrome counts it as handled: a port that reached nobody is routine here (#probe
+      // retries a loading or orphaned tab), and unread it lands on chrome://extensions as an error.
+      void this.#chrome.runtime?.lastError;
       if (this.#port === port) this.#port = null;
       this.#rejectPort(port);
     });

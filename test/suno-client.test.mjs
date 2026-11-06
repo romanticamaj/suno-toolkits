@@ -901,3 +901,16 @@ test('a reload that fails because our tab has gone falls back to finding a tab a
   };
   assert.deepEqual(await h.client.apiRetry('/a/'), { from: OWN_TAB, path: '/a/' });
 });
+
+test('a port that reached nobody has its lastError read, or Chrome logs every retry as an extension error', async () => {
+  // tabs.connect to a tab with no content script (still loading, or left over from before an
+  // extension reload) is routine here: #probe retries it on purpose. Chrome reports that through
+  // runtime.lastError and, if onDisconnect does not read it, files it on chrome://extensions as
+  // "Unchecked runtime.lastError" once per retry, on a run that goes on to work.
+  const h = connected();
+  let reads = 0;
+  h.chrome.runtime = { get lastError() { reads += 1; return { message: 'Receiving end does not exist.' }; } };
+  await h.client.connect();
+  h.ports.at(-1).drop();
+  assert.equal(reads, 1);
+});

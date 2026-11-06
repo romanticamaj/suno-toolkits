@@ -233,3 +233,28 @@ test('E-7 / 5.1: a resume pressed with no live suno.com tab fails visibly and ke
     await h.close();
   }
 });
+
+test('E-7: after an extension reload a leftover suno.com tab costs nothing on chrome://extensions', async () => {
+  // The old tab's content script is orphaned by the reload, so every probe of it fails to connect.
+  // The app recovers through a tab of its own; what this pins is that doing so is not reported to
+  // the user as an extension error. developerPrivate is what chrome://extensions itself reads.
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir });
+    const manager = await h.context.newPage();
+    await manager.goto('chrome://extensions/');
+    await manager.evaluate(() => new Promise((r) => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }, r)));
+    await openSuno(h);
+
+    await manager.evaluate((id) => new Promise((r) => chrome.developerPrivate.reload(id, { failQuietly: true }, r)), h.extensionId);
+    await manager.waitForTimeout(1500);
+
+    const app = await openApp(h);
+    await app.waitForSelector('#workspaces li', { timeout: 60000 });
+
+    const info = await manager.evaluate((id) => new Promise((r) => chrome.developerPrivate.getExtensionInfo(id, r)), h.extensionId);
+    assert.deepEqual(info.runtimeErrors.map((e) => e.message), []);
+  } finally {
+    await h.close();
+  }
+});
