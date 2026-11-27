@@ -15,10 +15,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchWithExtension } from './_harness.mjs';
 import { installMockSuno } from './mock-suno.mjs';
+
+// The content script answers ping with the manifest's version; read it, so a release bump does not
+// break a test that is about the bridge, not about the number.
+const VERSION = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../extension/manifest.json', import.meta.url)), 'utf8')).version;
 
 const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', import.meta.url)));
 
@@ -89,7 +94,7 @@ test('E-1: ping/token/api over the bridge, with the C18 headers the official fro
 
     // 1. ping — proves the port is up and reports the manifest version the app can show.
     // hasToken is how the client chooses a tab, and it must be the boolean and never the string.
-    assert.deepEqual(await ask(app, found.tabId, { id: 1, op: 'ping' }), { id: 1, ok: true, version: '0.1.0', hasToken: true });
+    assert.deepEqual(await ask(app, found.tabId, { id: 1, op: 'ping' }), { id: 1, ok: true, version: VERSION, hasToken: true });
 
     // 2. token — the one the page signed its own request with, not anything we stored.
     assert.deepEqual(await ask(app, found.tabId, { id: 2, op: 'token' }), { id: 2, token: mock.lastToken() });
@@ -136,7 +141,7 @@ test('E-1: a signed-out suno.com yields no-token rather than a stale or fabricat
     // Nothing signed means cs-main answers immediately with an error, so this must NOT sit out
     // the 8 s token timeout; a 4 s budget here fails loudly if the error path regresses to one.
     assert.deepEqual(await ask(app, tabId, { id: 1, op: 'token' }, { timeoutMs: 4000 }), { id: 1, error: 'no-token' });
-    assert.deepEqual(await ask(app, tabId, { id: 3, op: 'ping' }, { timeoutMs: 4000 }), { id: 3, ok: true, version: '0.1.0', hasToken: false });
+    assert.deepEqual(await ask(app, tabId, { id: 3, op: 'ping' }, { timeoutMs: 4000 }), { id: 3, ok: true, version: VERSION, hasToken: false });
 
     // The api op has to distinguish "not signed in" from a real 4xx, so SunoClient can tell the
     // user to log in instead of reporting a Suno outage.

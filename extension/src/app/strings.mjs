@@ -90,6 +90,9 @@ export const en = {
   allowanceShown: {
     studioLabel: 'Downloads this period',
     studio: (used, limit) => `${used}/${limit} used · not used by Studio`,
+    // The same, in two parts: the count, and a tail a narrow header may drop (the tooltip keeps it).
+    studioCount: (used, limit) => `${used}/${limit}`,
+    studioTail: ' used · not used by Studio',
     legacyLabel: 'Left this period',
     legacy: (left, limit) => `${left} of ${limit}`,
   },
@@ -570,6 +573,8 @@ export const zh_TW = {
   allowanceShown: {
     studioLabel: '本期下載',
     studio: (used, limit) => `${used}/${limit} · Studio 不使用`,
+    studioCount: (used, limit) => `${used}/${limit}`,
+    studioTail: ' · Studio 不使用',
     legacyLabel: '本期剩餘',
     legacy: (left, limit) => `${left} / ${limit} 次`,
   },

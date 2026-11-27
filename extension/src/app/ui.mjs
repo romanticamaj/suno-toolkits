@@ -532,7 +532,11 @@ export function createUi({
     pill.classList.toggle('out', !!u && route === 'legacy' && left === 0);
     if (u && route === 'studio') {
       set(pill.querySelector('.k'), S.allowanceShown.studioLabel);
-      set(pill.querySelector('.v'), S.allowanceShown.studio(u.used, u.limit));
+      // Count and tail as two spans, so a narrow header can keep the count and drop the tail.
+      const tail = document.createElement('span');
+      tail.className = 'v-tail';
+      tail.textContent = S.allowanceShown.studioTail;
+      pill.querySelector('.v').replaceChildren(S.allowanceShown.studioCount(u.used, u.limit), tail);
     } else if (u && route === 'legacy') {
       set(pill.querySelector('.k'), S.allowanceShown.legacyLabel);
       set(pill.querySelector('.v'), S.allowanceShown.legacy(left, u.limit));

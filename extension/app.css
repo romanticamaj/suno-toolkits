@@ -352,7 +352,7 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
   padding: 0 10px 0 16px;
 }
 
-#brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#brand { display: flex; flex: none; align-items: center; gap: 10px; }
 #app-name { font-size: 14px; line-height: 18px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
 /* The maker's mark: hairline, monogram chip, name. Quiet at rest; on hover the chip fills and a
    small external arrow slides in, so it reads as a signature rather than an ad. */
@@ -398,7 +398,7 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 #logo i:nth-child(5) { transform: scaleY(.3); }
 
 /* Readouts as quiet pill groups. */
-#status { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
+#status { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .pill .k { color: var(--text-muted); font-size: 12px; }
@@ -449,7 +449,7 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 }
 
 /* Language and theme: pill selects with an icon that says which is which. */
-#prefs { display: flex; align-items: center; gap: 6px; }
+#prefs { display: flex; flex: none; align-items: center; gap: 6px; }
 .sel { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .sel > .ic, .sel > span > .ic { position: absolute; left: 10px; top: 50%; margin-top: -8px; color: var(--text-muted); pointer-events: none; }
 .sel > span { display: contents; }
@@ -1095,10 +1095,13 @@ mark { background: var(--selected); color: inherit; padding: 0 1px; border-radiu
 
 /* ── the dock: three contrast stat cards, then the controls ────────────────────────────── */
 
+/* Groups never shrink under their own content: when the row is too narrow they wrap whole, so
+   no button can ever lie on top of another. */
 #run {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
   padding: 8px 10px 8px 8px;
 }
 
@@ -1122,7 +1125,8 @@ mark { background: var(--selected); color: inherit; padding: 0 1px; border-radiu
 #batch-facts dt { margin-top: 2px; color: var(--text-muted); font-size: 12px; line-height: 16px; font-weight: 500; }
 #batch-facts dd { font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -.03em; }
 
-#dock-mid { flex: 1 1 0; min-width: 60px; }
+/* The cost sentence is a real block: at least 240px and two lines, never a few letters. */
+#dock-mid { flex: 1 1 240px; min-width: 240px; }
 #wave { display: none; }
 /* Two lines at most, read rather than cut: the lead in ink and weight, the rest muted. The full
    sentence stays in the title for the narrowest widths, where two lines may still clip. */
@@ -1141,8 +1145,8 @@ mark { background: var(--selected); color: inherit; padding: 0 1px; border-radiu
 #batch-cost.over { color: var(--danger); }
 #batch-cost.over::before { content: "\2715  "; }
 
-#dock-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pop-anchor { position: relative; min-width: 0; }
+#dock-side { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.pop-anchor { position: relative; flex: none; }
 
 /* Quiet glass buttons. The folder one always says where the WAVs go, in words. */
 button.quiet {
@@ -1319,11 +1323,32 @@ button.quiet > .ic { color: var(--text-muted); }
   :root { --gut: 12px; }
 }
 
+/* Below 1600 the header drops the allowance's label and its long tail (the count, its bar and
+   its tooltip stay), and the dock's cost sentence takes its own row under the cards. */
+@media (max-width: 1599px) {
+  #allowance .k, #allowance .v-tail { display: none; }
+  #dock-mid { order: 9; flex: 1 1 100%; min-width: 0; padding: 0 6px 2px; }
+  #batch-cost { -webkit-line-clamp: 1; display: block; white-space: nowrap; text-overflow: ellipsis; }
+}
+
+/* Below 1366 the stat cards get smaller numbers, so the four actions stay on the first row. */
+@media (max-width: 1365px) {
+  #batch-count, #batch-facts > div { min-width: 104px; padding: 8px 12px; }
+  #batch-count span { font-size: 40px; line-height: 44px; }
+  #batch-facts dd { font-size: 26px; line-height: 32px; }
+  #run-actions button { padding: 0 14px; }
+  #start { padding: 0 18px; }
+}
+
 /* The details panel pushes the table from 1280px; below that it lies over its right edge. */
 @media (min-width: 1280px) {
   #browser.has-details { grid-template-columns: var(--ws-w, 240px) minmax(0, 1fr) 350px; }
 }
+/* Below 1280 the maker's name folds into its monogram and the route keeps its value (words) but
+   drops its label. */
 @media (max-width: 1279px) {
+  #powered .who, #route .k { display: none; }
+  #powered { gap: 4px; padding-left: 10px; }
   #clips th.file, #clips td.file { display: none; }
   #clips th.title { width: 40%; }
   /* Same row as the table, laid over its right edge: it never covers the run panel or the dock. */
@@ -1336,8 +1361,6 @@ button.quiet > .ic { color: var(--text-muted); }
     background: var(--glass-solid);
     box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow);
   }
-  #run { flex-wrap: wrap; gap: 8px 12px; }
-  #dock-mid { order: 9; flex-basis: 100%; padding: 0 6px 2px; }
 }
 
 @media (max-width: 1099px) {
@@ -1347,6 +1370,8 @@ button.quiet > .ic { color: var(--text-muted); }
   /* The route stays in words at every width; the allowance drops its label and bar first. */
   #version, #allowance .k, #allowance .meter, #progress-title { display: none; }
   #q-box { width: 180px; }
+  /* The actions wrap under the count here, so the rule that separates them on one line goes. */
+  .picks::before { display: none; }
   #prog-stats .pill .k { display: none; }
   #clips-ws { font-size: 24px; line-height: 32px; }
   #batch-count, #batch-facts > div { min-width: 0; padding: 8px 12px; }
