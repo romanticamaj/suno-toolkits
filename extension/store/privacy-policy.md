@@ -97,6 +97,10 @@ The extension connects only to these hosts, all of them Suno's:
 There is no analytics endpoint, no crash reporter, no telemetry of any kind, and no remote code:
 the extension loads no script, stylesheet, font or frame from anywhere outside its own package.
 
+A few links open a page in a new tab, and only when you click them: a song's page on suno.com
+("Listen on Suno"), suno.com itself (to sign in), and the author's homepage (garyhsieh.com). The
+extension sends nothing with them; what that page does is up to that site.
+
 ## Retention and deletion
 
 Nothing is retained anywhere but your own computer, and you can remove all of it at any time:
@@ -223,6 +227,10 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 
 沒有任何分析端點、當機回報或遙測，也沒有遠端程式碼：擴充功能不從封裝之外載入任何 script、樣式表、字
 型或 frame。
+
+有幾個連結會開新分頁，而且只有在你點擊時才會開：某首歌在 suno.com 的頁面（「在 Suno 上聽」）、suno.com
+本身（登入用），以及作者的個人網站（garyhsieh.com）。擴充功能不會隨之送出任何資料；那個頁面怎麼運作由該
+網站決定。
 
 ## 保留與刪除
 

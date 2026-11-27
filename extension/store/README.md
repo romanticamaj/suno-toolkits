@@ -26,7 +26,7 @@ short description fit Chrome's silent 45- and 132-character truncation.
 
 ## Four things the site owner has to decide before submitting
 
-1. **Is the repository public?** The privacy policy URL
+1. **Is the repository public?** *Decided: yes — the policy URL returns 200.* The privacy policy URL
    (`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`)
    only resolves if `romanticamaj/suno-toolkits` is public. A reviewer who gets a 404 on that field
    rejects the submission. If the repo is to stay private, publish the policy somewhere that is
@@ -43,8 +43,8 @@ short description fit Chrome's silent 45- and 132-character truncation.
    reading that costs a rejection and is awkward to argue out of afterwards. The listing loses
    little without it: what a user needs to know is that WAV export needs a paid plan and that the
    extension never forces anything. **Suggested: remove it from both listings and keep it where it
-   belongs**, in `docs/2026-09-suno-download-limits.md`. Not decided here — the sentence is still
-   in both files.
+   belongs**, in `docs/2026-09-suno-download-limits.md`. *Decided 2026-11-28: removed from both
+   listings; the measurement stays in the docs.*
 4. **Does the privacy practices form still answer *No* to Authentication information?** The table
    in `permissions.md` says *No* because the token never leaves the browser for anywhere but Suno.
    But the extension does now read a session credential out of the page's requests, and a reviewer
