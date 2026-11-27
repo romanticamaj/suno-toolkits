@@ -65,7 +65,7 @@ Two local stores, both belonging to the extension, both on this machine only:
 |---|---|---|
 | `chrome.storage.local` — `job` | The current or last export: which songs, which files, how far it got | Lets an interrupted export resume instead of starting over |
 | `chrome.storage.local` — `activeJob` | `{ jobId, timestamp }` | Keeps two tabs from running the same export at once |
-| `chrome.storage.local` — `ui` | Interface language, light/dark theme, and the time you acknowledged the first-run explanation | Remembers your preferences |
+| `chrome.storage.local` — `ui` | Interface language, light/dark theme, the widths you dragged the workspace list and table columns to, and the time you acknowledged the first-run explanation | Remembers your preferences |
 | **IndexedDB** — database `wav-exporter`, store `handles`, key `outDir` | The handle for the output folder you picked | A folder handle is a browser object that `chrome.storage` cannot hold; without it you would be asked to pick your folder on every launch. It is a handle, not a path string |
 
 No token, no song audio and no personal data is kept in either store.
@@ -197,7 +197,7 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 |---|---|---|
 | `chrome.storage.local` — `job` | 目前或上一次的匯出：哪些歌、哪些檔案、進行到哪 | 讓中斷的匯出可以續傳，不必從頭來過 |
 | `chrome.storage.local` — `activeJob` | `{ jobId, 時間戳記 }` | 避免兩個分頁同時跑同一個匯出 |
-| `chrome.storage.local` — `ui` | 介面語言、淺色／深色主題，以及你確認首次說明的時間 | 記住你的偏好 |
+| `chrome.storage.local` — `ui` | 介面語言、淺色／深色主題、你拖曳過的工作區清單與表格欄寬，以及你確認首次說明的時間 | 記住你的偏好 |
 | **IndexedDB** — 資料庫 `wav-exporter`、store `handles`、key `outDir` | 你選的輸出資料夾 handle | 資料夾 handle 是瀏覽器物件，`chrome.storage` 存不下；沒有它，你每次開啟都得重選資料夾。它是 handle，不是路徑字串 |
 
 兩個儲存區都不會存放 token、歌曲音訊或個人資料。

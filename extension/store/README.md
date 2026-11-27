@@ -72,19 +72,15 @@ The developer account costs a one-time registration fee, paid by the site owner.
    offers a 1400×560 marquee tile; it is optional and there is none here.
 5. **Privacy practices.** Paste the single-purpose sentence and the per-permission justifications
    from `permissions.md`, answer *No* to remote code, and fill the data-usage questions with the
-   table in the same file. Tick the three certifications. **Delete the `To verify before submission
-   (D7)` blockquote from the S3 justification before pasting** — it is a note to yourself about an
-   open check, and a reviewer reads "has not been re-checked" as an admission that the extension
-   may talk to a host it did not declare.
+   table in the same file. Tick the three certifications.
 6. **Privacy policy URL.** The URL above, once decision 1 is settled.
 7. **Submit for review, then wait.** Allow a week. A first submission from a new developer account
    is slower than an update, and a permission that looks unusual buys a round of questions —
    `permissions.md` ends with short answers to the three most likely ones.
 
-Before submitting, clear the one open verification in `permissions.md`: run a real download and
-read the Doctor panel's `wav-host` probe, which reports the host that actually served the bytes. If
-it is not `suno-data-uploads.s3.amazonaws.com`, the manifest's `host_permissions` and that file
-both need the real host added before a reviewer — or a user — hits the failure.
+The WAV host (D7) is verified: on 2026-11-06 both the Studio and the legacy route served the bytes
+from `suno-data-uploads.s3.amazonaws.com`, the one host in `host_permissions`. If the Doctor panel's
+`wav-host` probe ever names another host, the manifest and `permissions.md` both need it added.
 
 ## The promo tile and the icons
 

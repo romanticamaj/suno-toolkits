@@ -24,8 +24,9 @@ machine and none of them personal data:
    stopped instead of re-downloading everything.
 2. **A single-run lock.** One row records which tab currently owns the export, so two tabs cannot
    run the same job at once and write over each other's files.
-3. **Interface preferences.** Language (English / 繁體中文), light or dark theme, and the
-   timestamp of the user's acknowledgement of the first-run explanation, so it is not shown again.
+3. **Interface preferences.** Language (English / 繁體中文), light or dark theme, the widths the
+   user dragged the workspace list and table columns to, and the timestamp of the user's
+   acknowledgement of the first-run explanation, so it is not shown again.
 
 No token, no credential and no song content is ever placed in storage.
 
@@ -62,13 +63,6 @@ The bucket Suno serves finished WAV files from. When a render completes, Suno's 
 time-limited signed URL on this host; the extension fetches that exact URL and streams the bytes
 into the folder the user picked. The URL is always read out of Suno's response — never constructed
 from a song id or a bucket path — and is never stored.
-
-> **To verify before submission (D7).** Both download routes observed so far resolve to this host
-> (`.../studio/uploads/<clip id>.wav`, measured 2026-09-06, see
-> `docs/2026-09-suno-download-limits.md`). The legacy route's `wav_file_url` has not been re-checked
-> since. The extension's Doctor panel reports the host that actually served the bytes (probe
-> `wav-host`): run one real download, read that probe, and if it names a different host, add it to
-> `host_permissions` and give it its own section here before submitting.
 
 ---
 
