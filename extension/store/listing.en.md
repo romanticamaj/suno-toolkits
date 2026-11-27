@@ -21,42 +21,29 @@ Export your own Suno songs as lossless WAV with full metadata, into a folder you
 ## Detailed description
 
 <!-- description -->
-Export the songs in your own Suno workspaces as lossless WAV files, with their metadata, into a
-folder on your computer that you pick yourself.
+Export the songs in your own Suno workspaces as lossless WAV files, with full metadata, into a folder you pick yourself.
 
-Three steps:
+【Three steps】
+① Choose one of your workspaces
+② Tick the takes you want
+③ Pick a folder and press Start export. The files land there
 
-1. Choose one of your workspaces.
-2. Tick the takes you want.
-3. Pick a folder and start. The files land there.
+【What you get】
+• Lossless WAV: 48 kHz / 16-bit stereo, exactly as Suno renders it
+• A JSON file beside every WAV with that song's full metadata (title, prompt, style, model, duration, ids) as Suno returned it, plus one _download_result.json recording the run
+• Preview: see every file that would be written, the total length and the estimated size before you start
+• Resume: if you close the tab, reload or lose the network, press Resume and it carries on; files already downloaded and verified are skipped
+• Find and pick: search titles, styles and lyrics, filter by length, style, model or likes, or keep one take per title
+• Doctor panel: before you spend anything, checks your sign-in, plan and allowance, workspace list and output folder
+• English and 繁體中文 interface, dark and light themes
 
-What you get:
+【How it works】
+The extension uses the Suno session you are already signed in with in the same browser, and calls Suno's own API from a suno.com tab, billed the way Suno bills it. It sends nothing anywhere else: no account, no server, no analytics. Your songs are written only to the folder you chose. See the privacy policy for exactly what is stored and where.
 
-- Lossless WAV, 48 kHz / 16-bit stereo, exactly as Suno renders it.
-- A JSON sidecar beside every WAV holding that song's full metadata — title, prompt, style, model,
-  duration, ids — as Suno returned it, plus one `_download_result.json` summarising the run.
-- Resume. An export of sixty songs takes a while; if you close the tab, reload, or lose the
-  network, press Resume and it carries on. Files that are already downloaded and verified are
-  skipped rather than fetched again.
-- A Doctor panel that checks, before you spend anything, that you are signed in, that your plan
-  and allowance can be read, that your workspaces list, and that the output folder is writable.
-- English and 繁體中文 interface.
+【Before you install】
+Exporting WAV requires a Suno plan that includes WAV downloads. This extension cannot grant, extend or work around what your plan allows, and it has no "force" or "bypass" option of any kind. On the counted (legacy) download route it reads your remaining allowance and refuses to start a batch larger than it; on every route it re-reads your download counter while it works and stops at once if the counter moves unexpectedly.
 
-How it works, in one paragraph: the extension uses the Suno session you are already signed in with
-in the same browser, and calls Suno's own API from a suno.com tab, billed the way Suno bills it. It sends nothing anywhere else. There is no
-account, no server and no analytics. Your songs are written only to the folder you chose. See the
-privacy policy for exactly what is stored and where.
-
-Before you install, one honest note:
-
-- **Exporting WAV requires a Suno plan that includes WAV downloads.** This extension cannot grant,
-  extend or work around what your plan allows, and it has no "force" or "bypass" option of any
-  kind. On the counted (legacy) download route it reads your remaining allowance and refuses to
-  start a batch larger than it. On every route it re-reads your download counter while it works
-  and stops the run if the counter moves in a way it did not expect.
-
-Not affiliated with, endorsed by, or sponsored by Suno, Inc. "Suno" is a trademark of Suno, Inc.
-Your use of Suno remains subject to Suno's Terms of Service.
+Not affiliated with, endorsed by, or sponsored by Suno, Inc. "Suno" is a trademark of Suno, Inc. Your use of Suno remains subject to Suno's Terms of Service.
 
 Open source, MIT licensed: https://github.com/romanticamaj/suno-toolkits
 <!-- /description -->
