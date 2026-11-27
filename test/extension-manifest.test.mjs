@@ -74,10 +74,10 @@ test('cs-bridge.js names exactly one remote host, and it is studio-api', () => {
   assert.deepEqual(hosts, ['https://studio-api-prod.suno.com']);
 });
 
-test('suno-client.mjs names only suno.com, and only as a tab to find or open', () => {
+test('suno-client.mjs names only suno.com: a tab to find or open, and a song page to link to', () => {
   const src = fs.readFileSync('extension/src/app/suno-client.mjs', 'utf8');
   const hosts = [...new Set((src.match(/https?:\/\/[^'"\s`)]+/g) || []))].sort();
-  assert.deepEqual(hosts, ['https://suno.com/*', 'https://suno.com/create']);
+  assert.deepEqual(hosts, ['https://suno.com/*', 'https://suno.com/create', 'https://suno.com/song/']);
 });
 
 // §3.2. Two content scripts, one per world, on suno.com only. A third entry, a wider

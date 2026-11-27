@@ -30,6 +30,10 @@ const PORT_NAME = 'suno-wav-bridge';
 const SUNO_TAB_URL = 'https://suno.com/create';
 const SUNO_TAB_GLOB = 'https://suno.com/*';
 
+/** Where suno.com shows one take, with its own player: the extension never streams audio itself. */
+const SUNO_SONG_URL = 'https://suno.com/song/';
+export const songUrl = (id) => SUNO_SONG_URL + encodeURIComponent(id);
+
 // One step of every wait below. A ping that goes unanswered uses up its step by timing out, and any
 // other outcome sleeps it, so a budget means the same number of milliseconds either way. (Timing
 // out AND sleeping is how the old loop's 20 s budget came to be a 40 s wall clock.)

@@ -40,6 +40,21 @@ export function safeImage(url) {
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+/**
+ * The user's own reaction to a take, as Suno records it. Read from a real listing (2026-11):
+ * a liked clip has `is_liked: true` and `reaction.reaction_type: 'L'`. A disliked clip was not
+ * in that listing, so 'D' for thumbs-down is ASSUMED until it is seen on a real disliked clip.
+ *
+ * @returns {'liked'|'disliked'|null}
+ */
+export function reactionOf(clip) {
+  const c = clip || {};
+  const type = c.reaction && typeof c.reaction === 'object' ? c.reaction.reaction_type : null;
+  if (c.is_liked === true || type === 'L') return 'liked';
+  if (type === 'D') return 'disliked';
+  return null;
+}
+
 const splitTags = (s) => String(s || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
 
 /** One clip, flattened. `hay` is the single lower-cased string a search runs against. */
@@ -65,8 +80,9 @@ export function clipFacts(clip) {
     duration,
     length: lengthBucket(duration),
     voice: m.make_instrumental === true ? 'instrumental' : 'vocal',
+    reaction: reactionOf(c),
+    // "Liked" lives in `reaction` now, next to its opposite; it is not repeated here.
     flags: [
-      c.is_liked ? 'liked' : null,
       c.is_public ? 'public' : null,
       m.has_stem ? 'stems' : null,
       m.is_remix ? 'remix' : null,
@@ -82,7 +98,7 @@ export function clipFacts(clip) {
   };
 }
 
-export const GROUPS = ['model', 'voice', 'length', 'status', 'flags', 'tags'];
+export const GROUPS = ['model', 'voice', 'length', 'status', 'reaction', 'flags', 'tags'];
 
 /** A blank filter. One Set per group: OR inside a group, AND between groups. */
 export const emptyFilter = () => ({
@@ -91,6 +107,7 @@ export const emptyFilter = () => ({
   voice: new Set(),
   length: new Set(),
   status: new Set(),
+  reaction: new Set(),
   flags: new Set(),
   tags: new Set(),
 });
@@ -110,6 +127,7 @@ export function matches(fact, f) {
     && inGroup(f.voice, [fact.voice])
     && inGroup(f.length, [fact.length])
     && inGroup(f.status, [fact.status])
+    && inGroup(f.reaction, fact.reaction ? [fact.reaction] : [])
     && inGroup(f.flags, fact.flags)
     && inGroup(f.tags, fact.tags);
 }
@@ -123,13 +141,14 @@ const tally = (m, k) => { if (k) m.set(k, (m.get(k) || 0) + 1); };
  */
 export function buildFacets(facts, { maxTags = 14 } = {}) {
   const c = {
-    model: new Map(), voice: new Map(), length: new Map(), status: new Map(), flags: new Map(), tags: new Map(),
+    model: new Map(), voice: new Map(), length: new Map(), status: new Map(), reaction: new Map(), flags: new Map(), tags: new Map(),
   };
   for (const x of facts) {
     tally(c.model, x.model);
     tally(c.voice, x.voice);
     tally(c.length, x.length);
     tally(c.status, x.status);
+    tally(c.reaction, x.reaction);
     for (const k of x.flags) tally(c.flags, k);
     for (const k of x.tags) tally(c.tags, k);
   }
@@ -139,6 +158,8 @@ export function buildFacets(facts, { maxTags = 14 } = {}) {
     voice: byCount(c.voice),
     length: LENGTH_ORDER.filter((k) => c.length.has(k)).map((k) => [k, c.length.get(k)]),
     status: byCount(c.status),
+    // Liked first, then disliked; a reaction nobody has given is simply absent.
+    reaction: ['liked', 'disliked'].filter((k) => c.reaction.has(k)).map((k) => [k, c.reaction.get(k)]),
     flags: byCount(c.flags).filter(([, n]) => n < facts.length),
     tags: byCount(c.tags).filter(([, n]) => n < facts.length).slice(0, maxTags),
   };
@@ -170,14 +191,38 @@ export function sortFacts(facts, key) {
  * order the user has just sorted into: sort by longest, press this, keep the longest of each.
  */
 export function onePerTitle(facts) {
-  const seen = new Set();
-  const ids = [];
+  return nthPerTitle(facts, 1);
+}
+
+/** Finished takes grouped by title (case- and space-insensitive), each group in the order given. */
+function takesByTitle(facts) {
+  const groups = new Map();
   for (const x of facts) {
     if (x.status !== 'complete') continue;
     const key = x.title.trim().toLowerCase() || x.id;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    ids.push(x.id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(x.id);
+  }
+  return groups;
+}
+
+/** The most finished takes any one title has: how many steps the "one per title" cycle has. */
+export function maxTakesPerTitle(facts) {
+  let max = 0;
+  for (const ids of takesByTitle(facts).values()) max = Math.max(max, ids.length);
+  return max;
+}
+
+/**
+ * The k-th finished take of each title (1-based), in the order given; a title with fewer than k
+ * keeps its last one. k = 0 means every finished take of those titles. This is what pressing
+ * "One per title" again steps through: take 1, take 2, …, then all, then take 1 again.
+ */
+export function nthPerTitle(facts, k) {
+  const ids = [];
+  for (const group of takesByTitle(facts).values()) {
+    if (k <= 0) ids.push(...group);
+    else ids.push(group[Math.min(k, group.length) - 1]);
   }
   return ids;
 }

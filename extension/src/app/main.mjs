@@ -61,6 +61,9 @@ const ui = createUi({
   outMode,
   outputDir,
   version: chrome.runtime.getManifest().version,
+  // The author's page, for the "powered by" credit. It lives in manifest.json (the one file the
+  // URL guard exempts), so no address is written in the app's own sources.
+  homepage: chrome.runtime.getManifest().homepage_url || '',
   probes: PROBES,
   runDoctor: ({ onProbe, strings: table }) => runDoctor({ chrome, client, outMode, onProbe, strings: table }),
   engine,

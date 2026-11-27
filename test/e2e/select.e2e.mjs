@@ -126,6 +126,7 @@ test('E-4: signed in, the screen answers "what will this cost and which takes am
     // ── the --only box. `night` matches BOTH Night Air takes by title substring: applyOnly is
     // substring-on-title, and the fixture deliberately has two takes of that title. Asserting 1
     // here would be asserting a bug.
+    await app.click('#only-toggle');
     await app.fill('#only', 'night');
     await app.waitForFunction(
       () => [...document.querySelectorAll('#clip-rows input[type=checkbox]')].filter((c) => c.checked).length === 2,
@@ -188,6 +189,9 @@ test('E-4: in fsa mode with nothing stored, the output row asks for a folder ins
 
     // Not clicked: showDirectoryPicker cannot be driven from automation. What matters is that the
     // affordance is there before a job starts, rather than a run that dies on its first write.
+    // The dock's folder button says so in words, and its popover holds the action.
+    assert.match(await app.textContent('#outdir-btn'), /No folder chosen/);
+    await app.click('#outdir-btn');
     assert.equal(await app.locator('#pick-dir').isVisible(), true);
     assert.equal(await app.locator('#regrant-dir').isVisible(), false);
   } finally {

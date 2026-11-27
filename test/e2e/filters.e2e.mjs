@@ -87,11 +87,20 @@ test('facets narrow by group, Select shown adds, and an empty result says so', a
     await app.click('#sel-none');
     assert.deepEqual(await checkedIds(app), []);
 
+    await app.click('#facets-toggle');
     await app.locator('.chip', { hasText: 'v6' }).click();
     assert.deepEqual(await visibleIds(app), [NIGHT_A]);
     await app.click('#sel-shown');
     assert.deepEqual(await checkedIds(app), [NIGHT_A]);
     assert.match(await app.textContent('#facets-toggle'), /Filters \(1\)/);
+    // Shut, the panel leaves a tag per value in force; removing it lifts the real chip too.
+    await app.click('#facets-toggle');
+    assert.equal(await app.isVisible('#facets'), false);
+    assert.match(await app.textContent('#active-tags'), /Model.*v6/);
+    await app.click('#active-tags .tag');
+    assert.equal(await app.locator('.chip[aria-pressed=true]').count(), 0);
+    assert.equal((await visibleIds(app)).length, 4);
+    assert.equal(await app.isVisible('#active-filters'), false);
 
     await app.fill('#q', 'zzz-no-such-take');
     assert.deepEqual(await visibleIds(app), []);
@@ -129,6 +138,10 @@ test('shift-click ticks the range, the keyboard moves and ticks, typing in searc
     await app.click('#sel-none');
 
     await app.evaluate(() => document.activeElement && document.activeElement.blur());
+    // K moves down, J moves up: the first K lands on the first row, a second K on the next,
+    // and J comes back.
+    await app.keyboard.press('k');
+    await app.keyboard.press('k');
     await app.keyboard.press('j');
     await app.keyboard.press('x');
     assert.deepEqual(await checkedIds(app), [NIGHT_A]);
@@ -153,6 +166,8 @@ test('details show the prompt and lyrics, and an image off Suno hosts is never r
     await app.click(`#clip-rows tr[data-id="${NIGHT_A}"] td.title`);
     assert.equal(await app.isVisible('#inspector'), true);
     assert.equal(await app.textContent('#in-title'), 'Night Air');
+    assert.equal(await app.getAttribute('#in-listen', 'href'), `https://suno.com/song/${NIGHT_A}`, 'listening is the Suno player, never a stream here');
+    assert.equal(await app.getAttribute(`#clip-rows tr[data-id="${NIGHT_A}"] a.listen`, 'target'), '_blank');
     const body = await app.textContent('#in-blocks');
     assert.match(body, /slow French chanson/);
     assert.match(body, /harbor lights/);
@@ -175,6 +190,7 @@ test('the run exports the ticks, including one hidden by a filter', async () => 
     const app = await open(h);
     await app.click('#sel-none');
     await app.click(`#clip-rows tr[data-id="${NIGHT_B}"] input[type=checkbox]`);
+    await app.click('#facets-toggle');
     await app.locator('.chip', { hasText: 'v6' }).click();
     assert.deepEqual(await visibleIds(app), [NIGHT_A]);
 
