@@ -81,13 +81,48 @@ test('E-5: preview plans the whole batch and writes nothing at all', async () =>
     // what the user is checking the filenames in.
     await app.click('#sel-all');
     await app.click('#preview');
-    await waitForOutcome(app);
+    // The report is a modal dialog: it is the one moment to read the plan before spending anything.
+    await app.waitForSelector('#preview-dialog[open]', { timeout: 120000 });
+    assert.equal(await app.textContent('#pv-title'), '4 takes would be exported');
+    assert.equal(await app.textContent('#pv-takes'), '4');
+    assert.match(await app.textContent('#pv-folder'), /OPFS/);
+    const files = await app.evaluate(() => [...document.querySelectorAll('#pv-files .f')].map((el) => el.textContent));
+    assert.equal(files.length, 4);
+    assert.ok(files.includes(`${LAKESIDE} - Night Air_a.wav`), JSON.stringify(files));
+    // The take still rendering is said, with what will happen to it.
+    assert.match(await app.textContent('#pv-notes'), /still rendering/);
+    assert.match(await app.textContent('#pv-route'), /Studio/);
 
-    assert.match(await app.textContent('#outcome-line'), /4 files would be written/i);
-    assert.match(await app.textContent('#outcome-line'), /OPFS/);
-
-    // The whole point: a preview costs nothing and leaves nothing.
+    // The whole point: a preview costs nothing and leaves nothing — not even the result file.
     assert.deepEqual(await opfsNames(app), []);
+    // …and it is not a run: the run panel never opened.
+    assert.equal(await app.isVisible('#progress'), false);
+
+    // Esc does not dismiss it; only "Got it" does.
+    await app.keyboard.press('Escape');
+    assert.equal(await app.evaluate(() => document.getElementById('preview-dialog').open), true, 'Esc keeps it open');
+    assert.equal(await app.evaluate(() => document.activeElement && document.activeElement.id), 'pv-ok', 'focus starts on Got it');
+    await app.click('#pv-ok');
+    assert.equal(await app.evaluate(() => document.getElementById('preview-dialog').open), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test('E-5: "Start export" in the preview dialog starts the real run with the same selection', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+    await app.click('#preview');
+    await app.waitForSelector('#preview-dialog[open]', { timeout: 120000 });
+    assert.equal(await app.textContent('#pv-takes'), '3');
+    assert.equal(await app.isEnabled('#pv-start'), true);
+    await app.click('#pv-start');
+    assert.equal(await app.evaluate(() => document.getElementById('preview-dialog').open), false);
+    await waitForOutcome(app);
+    assert.equal(await app.textContent('#prog-count'), '3/3 exported');
   } finally {
     await h.close();
   }
@@ -130,6 +165,18 @@ test('E-5: a real export lands wav + sidecar + result file, and the screen repor
     assert.equal(result.selected, 3);
     assert.equal(result.wavRoute, 'studio');
     assert.match(await app.textContent('#outcome-file'), new RegExp(RESULT_FILE));
+
+    // A clean finish stays a one-line strip with its sentence; once it is over it can be closed,
+    // and Esc inside the panel does the same.
+    assert.equal(await app.getAttribute('#progress', 'data-view'), 'strip');
+    assert.equal(await app.isVisible('#outcome-line'), true);
+    assert.equal(await app.isVisible('#progress-close'), true);
+    await app.click('#progress-toggle');
+    assert.equal(await app.getAttribute('#progress', 'data-view'), 'open');
+    assert.equal(await app.getAttribute('#progress-toggle', 'aria-expanded'), 'true');
+    await app.focus('#progress-toggle');
+    await app.keyboard.press('Escape');
+    assert.equal(await app.isVisible('#progress'), false);
 
     // Task 4.3 offers the resume; 4.2 only has to leave it behind — and hand the lock back.
     const after = await storage(app);
@@ -183,6 +230,9 @@ test('E-5: stopping a run still writes a result file, and no take is reported as
     await app.waitForFunction(
       () => document.querySelector('#prog-phase .text').textContent === 'Downloading',
       null, { timeout: 60000 });
+    // A live run stays in sight: it opens as a strip and cannot be closed until it is over.
+    assert.equal(await app.getAttribute('#progress', 'data-view'), 'strip');
+    assert.equal(await app.isVisible('#progress-close'), false);
 
     await app.click('#stop');
     // Let the WAVs become available now: the engine asks for a signed URL before it looks at the

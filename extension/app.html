@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<!-- data-theme is set here rather than only by the script so the first paint is already the
-     designed one: reading the stored preference is async, and a page that starts light and
-     turns dark a frame later is the flash every dark-first app has to avoid. -->
-<html lang="en" data-theme="dark">
+<!-- data-theme and data-mode are set here rather than only by the script so the first paint is
+     already the designed one: reading the stored preference is async, and a page that starts
+     light and turns dark a frame later is the flash every dark-first app has to avoid.
+     data-theme is the preference; data-mode is what it resolves to (app.css keys on it). -->
+<html lang="en" data-theme="dark" data-mode="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,31 +11,88 @@
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
+    <!-- One sprite, referenced by <use href="#i-…">. 16px grid, stroked in currentColor (app.css .ic).
+         No namespace attribute: inline SVG in HTML does not need one, and the URL guard forbids it. -->
+    <svg id="icons" aria-hidden="true" hidden>
+      <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 3.5h11L9.25 8.5v4l-2.5 1v-5z"/></symbol>
+      <symbol id="i-sort" viewBox="0 0 16 16"><path d="M5 3v10M2.75 10.75 5 13l2.25-2.25M11 13V3M8.75 5.25 11 3l2.25 2.25"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+      <symbol id="i-external" viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M11.5 9.5v3a.5.5 0 0 1-.5.5H3.5a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5h3"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2zM8 6.5v3M8 11.25v.25"/></symbol>
+      <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v4M8 5v.25"/></symbol>
+      <symbol id="i-circle" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.75"/></symbol>
+      <symbol id="i-circle-dashed" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.75" stroke-dasharray="2.2 2.2"/></symbol>
+      <symbol id="i-arc" viewBox="0 0 16 16"><path d="M8 3.25a4.75 4.75 0 1 1-4.75 4.75"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 16 16"><path d="M4.5 8h7"/></symbol>
+      <symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.75 8.5h3l1.5-4 3 8 1.75-4.5h3.25"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M2.25 8h11.5M8 2.25c1.75 1.6 2.6 3.5 2.6 5.75S9.75 12.15 8 13.75C6.25 12.15 5.4 10.25 5.4 8S6.25 3.85 8 2.25z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13 9.75A5.25 5.25 0 0 1 6.25 3a5.25 5.25 0 1 0 6.75 6.75z"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 13.5h4M8 11v2.5"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+      <symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.5v7.5M4.75 7 8 10.25 11.25 7M3 13h10"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.25"/></symbol>
+      <symbol id="i-rotate" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.75V5.5h-2.75"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></symbol>
+      <symbol id="i-thumb-up" viewBox="0 0 16 16"><path d="M5 7.25v6.25H2.75V7.25zM5 7.25 7.75 2.5a1.5 1.5 0 0 1 1.5 1.75L8.9 6.5h3.6a1.25 1.25 0 0 1 1.2 1.6l-1.35 4.5a1.25 1.25 0 0 1-1.2.9H5"/></symbol>
+      <symbol id="i-thumb-down" viewBox="0 0 16 16"><path d="M11 8.75V2.5h2.25v6.25zM11 8.75 8.25 13.5a1.5 1.5 0 0 1-1.5-1.75l.35-2.25H3.5a1.25 1.25 0 0 1-1.2-1.6l1.35-4.5a1.25 1.25 0 0 1 1.2-.9H11"/></symbol>
+      <symbol id="i-columns" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.25"/><path d="M6.25 3v10M9.75 3v10"/></symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 16 16"><path d="M13 8H3.5M7.25 4.25 3.5 8l3.75 3.75"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.25"/><path d="M10.5 5.5V3.75a1.25 1.25 0 0 0-1.25-1.25h-5.5A1.25 1.25 0 0 0 2.5 3.75v5.5a1.25 1.25 0 0 0 1.25 1.25H5.5"/></symbol>
+    </svg>
     <!--
       Structure only. Not one visible word lives in here: every label is written by ui.mjs from
       strings.mjs — which is why the whole page switches into 繁體中文 without this file moving.
-      Rows (workspaces, clips, doctor probes) are built at runtime from data, which is also why
-      there is no placeholder markup to go stale.
+      Rows (workspaces, clips, facets, doctor probes) are built at runtime from data, which is also
+      why there is no placeholder markup to go stale.
     -->
     <header id="bar">
-      <h1 id="app-name"></h1>
-      <p id="version"></p>
+      <div id="brand">
+        <span id="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <h1 id="app-name"></h1>
+        <p id="version"></p>
+        <!-- The maker's mark: a monogram and a name, quiet until hovered (ui.mjs paintLabels). -->
+        <a id="powered" target="_blank" rel="noopener noreferrer" hidden></a>
+      </div>
       <div id="status">
         <span id="session" class="pill"><span class="glyph"></span><span class="text"></span></span>
-        <span id="route" class="pill"><span class="k"></span><span class="v"></span></span>
-        <span id="allowance" class="pill">
+        <!-- Route and allowance each explain themselves: an info button with a tooltip that opens
+             on hover AND keyboard focus and closes on Esc (ui.mjs wireTips). -->
+        <span id="route" class="pill has-tip">
+          <span class="k"></span><span class="v"></span>
+          <button class="info-btn" type="button" aria-describedby="tip-route"><svg class="ic" aria-hidden="true"><use href="#i-info"></use></svg></button>
+          <span id="tip-route" class="tip" role="tooltip" hidden></span>
+        </span>
+        <span id="allowance" class="pill has-tip">
           <span class="k"></span>
           <span class="v"></span>
           <span class="meter"><span class="meter-fill"></span></span>
+          <button class="info-btn" type="button" aria-describedby="tip-allowance"><svg class="ic" aria-hidden="true"><use href="#i-info"></use></svg></button>
+          <span id="tip-allowance" class="tip" role="tooltip" hidden></span>
         </span>
       </div>
 
       <!-- Two preferences, both instant and both remembered. They sit in the chrome rather than
            in a settings panel because each is a one-click answer to "I cannot read this". -->
       <div id="prefs">
-        <select id="lang"></select>
-        <select id="theme"></select>
+        <label class="sel"><svg class="ic" aria-hidden="true"><use href="#i-globe"></use></svg><select id="lang"></select></label>
+        <label class="sel"><span id="theme-ic" aria-hidden="true"></span><select id="theme"></select></label>
       </div>
+
+      <!-- Doctor lives in the header: a diagnostic, one click away and out of the way. Rows are
+           built from doctor.mjs's PROBES so the two cannot drift. -->
+      <details id="doctor">
+        <summary></summary>
+        <div id="doctor-body">
+          <button id="doctor-run" type="button"></button>
+          <table id="doctor-results"></table>
+          <p id="doctor-summary"></p>
+        </div>
+      </details>
     </header>
 
     <main id="app">
@@ -45,16 +103,18 @@
         <!-- Two buttons, because signing in happens in the OTHER tab: one to get there, one to
              say "done" on the way back. The page also re-checks by itself when it becomes
              visible again, but that is throttled and silent, so the explicit way has to exist. -->
+        <!-- The next step, in order, in plain words (ui.mjs showSignIn picks the sign-in or the
+             reload-the-tab version from the client's error code). -->
+        <ol class="signin-steps"><li></li><li></li><li></li></ol>
         <div class="signin-actions">
           <button id="open-suno" type="button"></button>
           <button id="signin-recheck" type="button"></button>
+          <button id="signin-doctor" type="button"></button>
         </div>
         <p class="detail"></p>
       </section>
 
-      <!-- 4.2 leaves a half-finished job in storage; this is where it is offered back. Outlined
-           in the accent rather than filled: it is the person's own unfinished work, and a solid
-           block here would outshout the take sheet it sits on top of. -->
+      <!-- 4.2 leaves a half-finished job in storage; this is where it is offered back. -->
       <section id="resume" hidden>
         <p id="resume-line"></p>
         <div class="resume-actions">
@@ -67,22 +127,68 @@
       <div id="browser" hidden>
         <section id="ws-panel">
           <h2 id="ws-title"></h2>
-          <input id="ws-search" type="search" autocomplete="off" spellcheck="false" />
+          <label class="search" id="ws-search-box"><svg class="ic"><use href="#i-search"></use></svg><input id="ws-search" type="search" autocomplete="off" spellcheck="false" /></label>
           <ul id="workspaces"></ul>
           <p id="ws-note" class="note"></p>
+          <button id="ws-clear" type="button" hidden></button>
         </section>
 
-        <section id="clips-panel">
+        <div id="ws-resize" role="separator" aria-orientation="vertical" tabindex="0"></div>
+
+        <section id="clips-panel" data-empty="pick">
+          <!-- Before a workspace is open the pane holds this and nothing else (ui.mjs paintWsName). -->
+          <div id="clips-empty">
+            <svg class="ic guide-arrow" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+            <p id="clips-empty-text"></p>
+            <p id="clips-empty-sub" hidden></p>
+            <div id="clips-empty-actions" hidden>
+              <button id="empty-open" type="button"></button>
+              <button id="empty-refresh" type="button"></button>
+            </div>
+          </div>
+          <!-- Two bars, split by what they change. This one changes what is SHOWN… -->
           <div class="panel-head">
-            <h2 id="clips-title"></h2>
-            <span id="clips-count" class="note"></span>
-            <div class="picks">
-              <button id="sel-all" type="button"></button>
-              <button id="sel-complete" type="button"></button>
+            <!-- The pane's title is the open workspace; "Clips" stands in until one is open. -->
+            <div class="clips-name">
+              <h2 id="clips-title"></h2>
+              <p id="clips-ws"></p>
+              <span id="shown-count" class="note"></span>
+            </div>
+            <div id="filterbar">
+              <label class="search" id="q-box"><svg class="ic"><use href="#i-search"></use></svg><input id="q" type="search" autocomplete="off" spellcheck="false" /><kbd aria-hidden="true">/</kbd></label>
+              <button id="facets-toggle" type="button" aria-expanded="false" aria-controls="facets"></button>
+              <label class="sel"><svg class="ic" aria-hidden="true"><use href="#i-sort"></use></svg><select id="sort"></select></label>
             </div>
           </div>
 
-          <div class="only-row">
+          <div id="facets" hidden>
+            <div id="facet-groups"></div>
+          </div>
+
+          <!-- Whatever is filtering the list, said out loud. With the panel shut each value is a tag
+               that removes itself; with it open the pressed chips already say it, so only Clear stays. -->
+          <div id="active-filters" hidden>
+            <div id="active-tags"></div>
+            <button id="filters-clear" type="button" hidden></button>
+          </div>
+
+          <!-- …and this one, touching the table, changes what is TICKED. Picking by id ticks takes and
+               hides nothing, so it lives here and not under Filters. -->
+          <div id="selbar">
+            <span id="clips-count"></span>
+            <p id="hidden-picks" hidden></p>
+            <div class="picks">
+              <button id="sel-shown" type="button"></button>
+              <button id="sel-one" type="button"></button>
+              <button id="sel-all" type="button"></button>
+              <button id="sel-complete" type="button"></button>
+              <button id="sel-none" type="button"></button>
+              <button id="only-toggle" type="button" aria-expanded="false" aria-controls="only-row"></button>
+            </div>
+            <!-- Shown only once a column has been resized: puts every column back. -->
+            <button id="cols-reset" type="button" hidden></button>
+          </div>
+          <div id="only-row" class="only-row" hidden>
             <label id="only-label" for="only"></label>
             <input id="only" type="text" autocomplete="off" spellcheck="false" />
           </div>
@@ -91,67 +197,56 @@
                until there is something to say; never a permanently empty strip. -->
           <ul id="warnings" hidden></ul>
 
-          <table id="clips">
-            <thead>
-              <tr>
-                <th class="pick"></th>
-                <th class="status"></th>
-                <th class="dur"></th>
-                <th class="title"></th>
-                <th class="file"></th>
-                <th class="result"></th>
-              </tr>
-            </thead>
-            <tbody id="clip-rows"></tbody>
-          </table>
-          <p id="clips-note" class="note"></p>
+          <div id="table-wrap">
+            <table id="clips">
+              <thead>
+                <tr>
+                  <th class="pick"></th>
+                  <th class="art"></th>
+                  <th class="title"></th>
+                  <th class="style"></th>
+                  <th class="model"></th>
+                  <th class="dur"></th>
+                  <th class="status"></th>
+                  <th class="file"></th>
+                  <th class="result"></th>
+                </tr>
+              </thead>
+              <tbody id="clip-rows"></tbody>
+            </table>
+            <p id="clips-note" class="note"></p>
+          </div>
+          <p id="keys"></p>
         </section>
 
-        <footer id="run">
-          <div id="outdir">
-            <span class="k"></span>
-            <span class="v"></span>
-            <button id="pick-dir" type="button" hidden></button>
-            <button id="regrant-dir" type="button" hidden></button>
-            <button id="change-dir" type="button" hidden></button>
-          </div>
+        <!-- Everything Suno says about one take. Read-only: it answers "which take was that?",
+             the question a list of near-identical titles cannot. -->
+        <aside id="inspector" hidden>
+          <button id="in-close" class="icon-btn" type="button"></button>
+          <div id="in-art"><img alt="" referrerpolicy="no-referrer" decoding="async" hidden /></div>
+          <h2 id="in-title"></h2>
+          <a id="in-listen" target="_blank" rel="noopener noreferrer"></a>
+          <dl id="in-facts"></dl>
+          <div id="in-sliders"></div>
+          <div id="in-blocks"></div>
+        </aside>
 
-          <!-- The only two knobs there are. 站長決策 §0 principle 2: no force, no legacy route,
-               no allowance bypass — not hidden, not disabled, simply absent from the markup. -->
-          <div id="options">
-            <label class="opt"><input id="wait" type="checkbox" checked /><span id="wait-text"></span></label>
-            <label class="opt" for="wait-min"><span id="wait-min-text"></span></label>
-            <input id="wait-min" type="number" min="1" step="1" value="20" />
-          </div>
-
-          <div id="run-actions">
-            <button id="preview" type="button" disabled></button>
-            <button id="start" type="button" disabled></button>
-            <button id="stop" type="button" hidden></button>
-          </div>
-          <p id="run-note" class="note" aria-live="polite" hidden></p>
-        </footer>
-
-        <!-- The run's own region. Hidden until a run starts: an empty progress strip on first
-             load would read as a job that is already going. -->
-        <section id="progress" hidden>
-          <div class="panel-head">
-            <h2 id="progress-title"></h2>
-            <span id="prog-phase" class="pill"><span class="dot"></span><span class="text"></span></span>
-            <span id="prog-count" class="note"></span>
-          </div>
-
+        <!-- The run's own region. Hidden until a run starts, and closable once it is over: a finished
+             result must never take permanent space. A run opens it as a one-line STRIP; the chevron
+             opens it (meter, readouts, log, report); a run with failures opens it by itself. A
+             Preview is a strip only and dismisses itself when the ticks change. -->
+        <section id="progress" data-view="strip" hidden>
+          <h2 id="progress-title"></h2>
+          <span id="prog-phase" class="pill"><span class="dot"></span><span class="text"></span></span>
+          <span id="prog-count" class="mono"></span>
           <div id="prog-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="prog-fill"></span></div>
-
           <div id="prog-stats">
             <span id="stat-bytes" class="pill"><span class="k"></span><span class="v"></span></span>
+            <span id="stat-speed" class="pill"><span class="k"></span><span class="v"></span></span>
+            <span id="stat-eta" class="pill"><span class="k"></span><span class="v"></span></span>
             <span id="stat-route" class="pill"><span class="k"></span><span class="v"></span></span>
             <span id="stat-allow" class="pill"><span class="k"></span><span class="v"></span></span>
           </div>
-
-          <!-- The engine's own latest log line, verbatim. Task 5.2 maps these to user-readable
-               wording; until then a true sentence beats an invented one. -->
-          <p id="prog-log"></p>
 
           <div id="outcome" hidden>
             <p id="outcome-line" aria-live="polite"></p>
@@ -168,22 +263,114 @@
               <button id="quota-open" type="button"></button>
             </div>
           </div>
+
+          <div id="prog-actions">
+            <button id="progress-toggle" class="icon-btn" type="button" aria-expanded="false" aria-controls="progress"><svg class="ic"><use href="#i-chevron"></use></svg></button>
+            <button id="progress-close" class="icon-btn" type="button" hidden><svg class="ic"><use href="#i-x"></use></svg></button>
+          </div>
+
+          <!-- Open view only: the per-take meter and the engine's own latest log line, verbatim. -->
+          <div id="stage">
+            <p id="stage-count" class="mono"><span id="stage-num"></span><span id="stage-den"></span></p>
+            <canvas id="stage-wave" aria-hidden="true"></canvas>
+          </div>
+          <p id="prog-log" class="mono"></p>
         </section>
+
+        <footer id="run">
+          <div id="batch">
+            <strong id="batch-count"></strong>
+            <dl id="batch-facts">
+              <div><dt id="batch-len-k"></dt><dd id="batch-len"></dd></div>
+              <div><dt id="batch-size-k"></dt><dd id="batch-size"></dd></div>
+            </dl>
+          </div>
+
+          <div id="dock-mid">
+            <canvas id="wave" aria-hidden="true"></canvas>
+            <p id="batch-cost"></p>
+          </div>
+
+          <!-- Four actions in one row: where it goes, whether it waits, Preview, Start. The first two
+               are quiet buttons that open a popover with the full detail and the controls. -->
+          <div id="dock-side">
+            <div class="pop-anchor">
+              <button id="outdir-btn" class="quiet" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="outdir-pop">
+                <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg><span class="btn-lines"><span class="btn-k"></span><span class="btn-text"></span></span>
+              </button>
+              <div id="outdir-pop" class="popover" role="dialog" hidden>
+                <div id="outdir">
+                  <span class="k"></span>
+                  <span class="v"></span>
+                  <p class="state"></p>
+                  <div class="acts">
+                    <button id="pick-dir" type="button" hidden></button>
+                    <button id="regrant-dir" type="button" hidden></button>
+                    <button id="change-dir" type="button" hidden></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- The only two knobs there are. 站長決策 §0 principle 2: no force, no legacy route,
+                 no allowance bypass — not hidden, not disabled, simply absent from the markup. -->
+            <div class="pop-anchor">
+              <button id="wait-btn" class="quiet" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wait-pop">
+                <svg class="ic" aria-hidden="true"><use href="#i-clock"></use></svg><span class="btn-text"></span>
+              </button>
+              <div id="wait-pop" class="popover" role="dialog" hidden>
+                <div id="options">
+                  <label class="opt"><input id="wait" type="checkbox" checked /><span id="wait-text"></span></label>
+                  <label class="opt" for="wait-min"><span id="wait-min-text"></span></label>
+                  <input id="wait-min" type="number" min="1" step="1" value="20" />
+                  <p id="wait-help" class="note"></p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="run-actions">
+            <button id="preview" type="button" disabled></button>
+            <button id="start" type="button" disabled></button>
+            <button id="stop" type="button" hidden></button>
+          </div>
+          <p id="run-note" class="note" aria-live="polite" hidden></p>
+        </footer>
       </div>
 
-      <!-- Rows are built from doctor.mjs's PROBES so the two cannot drift; a probe added there
-           shows up here with no markup change. Folded away: it is a diagnostic, not the job. -->
-      <details id="doctor">
-        <summary></summary>
-        <button id="doctor-run" type="button"></button>
-        <table id="doctor-results"></table>
-        <p id="doctor-summary"></p>
-      </details>
     </main>
 
     <!-- 站長決策 §0 principle 3, shown before the page can be used and exactly once. A native
          <dialog> opened with showModal() makes the rest of the document inert, so the "you cannot
          start an export before reading this" part needs no JavaScript of its own. -->
+    <!-- A Preview's report. Modal on purpose: it is the one moment to read what an export would
+         do before spending anything, so it stays until "Got it" (Esc does not close it). Every
+         figure in it is the dry run's own (ui.mjs paintPreview). -->
+    <dialog id="preview-dialog" aria-labelledby="pv-title">
+      <div class="pv-head has-tip">
+        <h2 id="pv-title"></h2>
+        <button class="info-btn" type="button" aria-describedby="pv-result"><svg class="ic" aria-hidden="true"><use href="#i-info"></use></svg></button>
+        <span id="pv-result" class="tip" role="tooltip" hidden></span>
+      </div>
+      <p id="pv-sub"></p>
+      <dl id="pv-stats">
+        <div class="pv-count"><dt id="pv-k-takes"></dt><dd id="pv-takes"></dd></div>
+        <div><dt id="pv-k-length"></dt><dd id="pv-length"></dd></div>
+        <div><dt id="pv-k-size"></dt><dd id="pv-size"></dd></div>
+        <div><dt id="pv-k-folder"></dt><dd id="pv-folder"></dd></div>
+      </dl>
+      <p id="pv-route"></p>
+      <ul id="pv-notes"></ul>
+      <h3 id="pv-files-title"></h3>
+      <ol id="pv-files"></ol>
+      <!-- Plain facts about naming and the folder: worth knowing, nothing to act on, so they sit last. -->
+      <ul id="pv-info"></ul>
+      <div class="pv-actions">
+        <button id="pv-start" type="button"></button>
+        <button id="pv-ok" type="button"></button>
+      </div>
+    </dialog>
+
     <dialog id="consent">
       <h2 id="consent-title"></h2>
       <ul id="consent-points">

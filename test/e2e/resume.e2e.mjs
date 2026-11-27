@@ -33,8 +33,8 @@ const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', i
 
 const LAKESIDE = 'Lakeside Nocturne';
 const LAKESIDE_ID = '4c3e1b82-2d5f-4b9c-9c30-8b2e3f4a5c62';
-const DARK_BG = 'rgb(15, 22, 32)';
-const LIGHT_BG = 'rgb(243, 246, 250)';
+const DARK_BG = 'rgb(17, 18, 20)';
+const LIGHT_BG = 'rgb(244, 245, 246)';
 
 /** The mocked suno.com must be open BEFORE the app connects — see the note in select.e2e.mjs. */
 async function openSuno(h) {
