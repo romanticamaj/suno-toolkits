@@ -1,36 +1,125 @@
+<div align="center">
+
 # suno-toolkits
 
-A Claude Code plugin that automates [Suno AI](https://suno.com) — batch-submit prompts and download lossless WAV + full metadata. It drives a real logged-in Suno session, so there are no API keys and no anti-bot workarounds.
+**Export your Suno songs as lossless WAV — from a Chrome extension or from Claude Code.**
 
-**The design goal is to keep the model out of the loop.** Each skill is a single Node script that drives the browser itself and writes a result file; the model launches it and reads that file, instead of clicking through the UI turn by turn and re-sending the whole conversation on every step. A 36-prompt submit costs **~4 model turns instead of ~110**, a 60-clip download **~2 instead of ~25** — identical work, roughly a fifteenth of the tokens. A model-driven Claude in Chrome loop is kept as a documented fallback for the few cases the script refuses (audio references) or cannot handle, not as an equal option.
+Batch-submit prompts, then download whole workspaces as 48 kHz / 16-bit WAV with a full-metadata
+JSON beside every file. No API keys, no servers, no anti-bot tricks: it works through the Suno
+session you are already signed in with.
 
-Because the script, not the model, is the thing that breaks when Suno redesigns a form, **verify the environment before spending anything**: `--doctor` probes every selector in ~15 seconds and creates nothing, and `--dry-run` fills and verifies a whole batch without clicking Create.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Chrome extension](https://img.shields.io/badge/Chrome_extension-1.0.0_·_in_review-4c8dff?logo=googlechrome&logoColor=white)](#-chrome-extension)
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code_plugin-0.14.0-d97757)](#-claude-code-skills)
+![No telemetry](https://img.shields.io/badge/telemetry-none-2ea043)
 
-## Skills
+<img src="docs/images/hero-dark.png" alt="WAV Exporter for Suno: a workspace open, takes ticked, ready to export" width="900">
+
+</div>
+
+---
+
+## Two ways to use it
+
+| | 🧩 **Chrome extension** | 🤖 **Claude Code skills** |
+|---|---|---|
+| **For** | Anyone with Chrome | Claude Code users who batch-produce |
+| **Install** | Chrome Web Store, or load unpacked | `/plugin install` + `npm install` |
+| **Download WAV + metadata** | ✅ point and click | ✅ `/suno-download <workspace>` |
+| **Batch-submit prompts** | — | ✅ `/suno-submit <folder>` |
+| **Needs Node / Claude Code** | No | Yes |
+| **Interface** | Full app in a browser tab | One command, one result file |
+
+Both share one core: the naming, take selection, WAV resolution, verification and allowance logic
+live in [`extension/src/core/`](extension/src/core) and the Node scripts import exactly those files,
+so a song exported either way gets the same file name and the same checks.
+
+A **paid Suno plan is required** for WAV export — that is a Suno feature, and nothing here can
+change it.
+
+---
+
+## 🧩 Chrome extension
+
+**WAV Exporter for Suno** — pick a workspace, tick the takes, export.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/preview-dialog.png" alt="Preview dialog listing every file that would be written"><br><b>Preview before you spend anything.</b> Every file name, the total length, the estimated size, and what your download allowance will look like after.</td>
+<td width="50%"><img src="docs/images/run-progress.png" alt="An export in progress with per-take status"><br><b>Watch it land.</b> Per-take status as glyph + word, live bytes and speed, a closable run panel, and Resume if the tab closes mid-run.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/light-filters.png" alt="Light theme with filters open"><br><b>Find the takes you want.</b> Search titles, styles and lyrics; filter by length, style, model or reaction; "one per title" cycles take 1, 2 … all.</td>
+<td width="50%"><img src="docs/images/details.png" alt="Details panel for one take"><br><b>Everything Suno knows about a take.</b> Style prompt, lyrics, model, sliders — and a link to hear it in Suno's own player.</td>
+</tr>
+</table>
+
+### What you get
+
+- **Lossless WAV**, 48 kHz / 16-bit stereo, exactly as Suno renders it, verified by size and by
+  the clip id embedded in the file.
+- **A `.json` beside every `.wav`** with the song's full metadata as Suno returned it, plus one
+  `_download_result.json` per run.
+- **Resume** after a closed tab, a reload or a dropped network — verified files are skipped.
+- **Doctor** — seven checks (connection, sign-in, account read, workspace list, output folder, WAV
+  host permission, actual download host) before you spend anything.
+- **Allowance-aware.** On Suno's counted download route it refuses a batch larger than what is
+  left; on every route it watches the counter while it works and stops if it moves unexpectedly.
+- Keyboard-first (`/` search · `K`/`J` move · `X` tick · `I` details), resizable columns,
+  English and 繁體中文, dark and light.
+
+### Install
+
+- **Chrome Web Store** — submitted, in review. <!-- store link after publication -->
+- **Load unpacked** (now) — clone this repo → `chrome://extensions` → turn on **Developer mode** →
+  **Load unpacked** → select the `extension/` folder.
+
+Requires **Chrome 122+**. Open the extension, sign in to suno.com in the tab it opens if you are
+not already, pick a workspace, pick a folder, **Start export**.
+
+<details>
+<summary><b>Privacy, in short</b></summary>
+
+- It connects only to Suno's own hosts. No account, no server, no analytics, no remote code.
+- The session token is read from the requests suno.com itself makes, kept in that page's memory,
+  and never stored, logged or sent anywhere but Suno.
+- Files are written only to the folder you choose with Chrome's own folder picker.
+
+Full policy: [`extension/store/privacy-policy.md`](extension/store/privacy-policy.md) ·
+permission-by-permission reasons: [`extension/store/permissions.md`](extension/store/permissions.md).
+</details>
+
+<p align="center"><img src="docs/images/zh-tw.png" alt="繁體中文 interface" width="720"><br><sub>繁體中文介面</sub></p>
+
+---
+
+## 🤖 Claude Code skills
+
+A Claude Code plugin with two skills. **Each skill is a script you launch, not a procedure the model
+performs**: the model prepares the arguments, starts one Node process, and reads its result file —
+it never clicks through Suno's UI turn by turn.
 
 | Skill | Does |
-|-------|------|
-| **`suno-submit`** | Batch-submits a folder of `prompts.json` — creates the workspace, fills Suno's Advanced create form per prompt (style, lyrics, exclude, model, Weirdness/Style Influence), clicks Create. Runs as a **single Playwright script** by default; falls back to a model-driven Claude in Chrome loop. `--only` submits a subset. |
-| **`suno-download`** | Downloads a whole workspace as lossless WAV (48kHz/16-bit/stereo) plus a full-metadata sidecar JSON per track. Also a **single Playwright script** on the same profile: waits for rendering clips, verifies every file's size against its duration, resumes partial runs. `--only` for a subset. Also ships as a **Chrome extension** for use without Node or Claude Code — see [Extension](#extension). |
+|---|---|
+| **`suno-submit`** | Batch-submits a folder of `prompts.json`: creates the workspace, fills Suno's Advanced create form per prompt (style, lyrics, exclude, model, Weirdness / Style Influence, vocal gender) and clicks Create. `--only` submits a subset. |
+| **`suno-download`** | Downloads a whole workspace as lossless WAV + a metadata sidecar per track: waits for clips still rendering, verifies every file, resumes partial runs. `--only` for a subset. |
 
-## Install
+**Why scripts:** a 36-prompt submit costs **~4 model turns instead of ~110**, a 60-clip download
+**~2 instead of ~25** — identical work for roughly a fifteenth of the tokens. A model-driven
+Claude in Chrome loop is kept only as a documented fallback ([`references/path-b.md`](skills/suno-submit/references/path-b.md)).
+
+### Install
 
 ```
 /plugin marketplace add romanticamaj/suno-toolkits
 /plugin install suno-toolkits@romanticamaj
 ```
 
-Downloading is also available as a standalone Chrome extension, with no Node and no Claude Code —
-see [Extension](#extension) below.
+Then, once per plugin version, in the plugin directory: `npm install && npx playwright install chrome`.
+The skill prints the exact command when it is needed, and asks you to sign in to Suno once in its
+own Chrome profile (shared by both skills, kept outside the repo).
 
-## Requirements
-
-- **Google Chrome** installed, and a **paid Suno plan** (WAV export and v5/v5.5 need it)
-- `npm install && npx playwright install chrome` in the plugin directory, then one manual Suno sign-in on first run — both skills share that profile. The install step repeats after each plugin update (every version gets a fresh directory); the sign-in does not. The skill prints the exact command when it is needed
-- For the Chrome extension instead: **Chrome 122 or newer**, and the same paid Suno plan. Nothing else — no Node, no plugin
-- Only for the fallback (model-driven) paths: the **Claude extension** in Chrome, Claude Code started with **`claude --chrome`**, and that Chrome logged in to suno.com
-
-## Usage
+### Use
 
 ```
 /suno-toolkits:suno-submit    <folder>     → creates a workspace, runs the create form
@@ -38,110 +127,96 @@ see [Extension](#extension) below.
 /suno-toolkits:suno-download  <workspace>  → WAV + metadata JSON to disk
 ```
 
-Both skills run a Playwright script for you. `/suno-submit` builds the queue, confirms the
-credit spend, health-checks the selectors, launches the batch in the background and reports from
-`_submit_result.json`. `/suno-download` resolves the workspace, waits for anything still
-rendering, converts, downloads with size verification and reports from `_download_result.json`.
-You do not type the script paths.
+**Check before you spend.** `--doctor` probes every selector in ~15 s and creates nothing;
+`--dry-run` fills and verifies a whole batch without clicking Create. Input schema and the full
+workflow live in each skill's `SKILL.md`.
 
-To drive them yourself instead:
+<details>
+<summary><b>Run the scripts yourself</b></summary>
 
 ```bash
-npm install && npx playwright install chrome                     # once
+npm install && npx playwright install chrome                       # once
 
-node skills/suno-submit/scripts/submit.mjs --login                 # one-time sign-in (serves both)
-node skills/suno-submit/scripts/submit.mjs "<folder>" --doctor     # ~15s selector health check
-node skills/suno-submit/scripts/submit.mjs "<folder>" --dry-run    # fill + verify, never Create
-node skills/suno-submit/scripts/submit.mjs "<folder>"              # for real
+node skills/suno-submit/scripts/submit.mjs --login                   # one-time sign-in (serves both)
+node skills/suno-submit/scripts/submit.mjs "<folder>" --doctor       # ~15s selector health check
+node skills/suno-submit/scripts/submit.mjs "<folder>" --dry-run      # fill + verify, never Create
+node skills/suno-submit/scripts/submit.mjs "<folder>"                # for real
 
 node skills/suno-download/scripts/download.mjs "<workspace>" --out "<dir>" --dry-run   # list + planned names
 node skills/suno-download/scripts/download.mjs "<workspace>" --out "<dir>"             # WAV + JSON, resumable
 ```
 
-The scripts share one Chrome profile (outside this repo) and ask you to sign in once. Each
-writes its `_*_result.json` and exits non-zero if anything failed verification. **Run
-`--dry-run` first on a new batch** — it costs nothing and catches UI drift before it can waste
-credits. Re-running `download.mjs` skips files already on disk that pass the size check.
+Each script writes its `_*_result.json` and exits non-zero if anything failed verification.
+`--out` defaults to the current directory — always pass it. Re-running `download.mjs` skips files
+already on disk that pass the size check.
+</details>
 
-Input is a `prompts.json` (or a folder of them). Schema and full workflow detail live in each skill's `SKILL.md`.
+**Requirements:** Google Chrome, a paid Suno plan, a current Node.js LTS. Only the fallback paths need the Claude
+extension in Chrome and `claude --chrome`.
 
-## Extension
-
-`suno-download` also ships as a **Chrome extension** — the same downloader, for people who want
-the WAVs without installing Node, a plugin or Claude Code. It is the second delivery form of one
-feature, not a second product: the selection, naming, WAV-resolution and allowance logic in
-`extension/src/core/` is the same logic the skill runs, and it does the same thing — pick a
-workspace, download every take as lossless WAV with a metadata sidecar.
-
-Install it either way:
-
-- **Chrome Web Store** — <!-- store link after publication -->
-- **Load unpacked** — `chrome://extensions` → turn on **Developer mode** → **Load unpacked** →
-  select the `extension/` folder of this repo.
-
-Then: open the extension, pick a workspace, click Download. It opens one `suno.com` tab to borrow
-your existing sign-in; nothing is sent anywhere else and nothing is stored off your machine.
-
-A **paid Suno plan is required** — WAV export is a paid feature of Suno itself, and this cannot
-change that. Privacy policy:
-[`extension/store/privacy-policy.md`](https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md).
-
-*Not affiliated with, endorsed by, or sponsored by Suno, Inc.*
+---
 
 ## How it works
 
-Suno has no public API; everything here calls its internal `studio-api` from a logged-in browser tab (auth via the session token the page's own requests carry, which never leaves the browser — `lib/session.mjs` at the repo root — shared by both skills — runs each call inside the page). API calls are concurrency-capped with `429` backoff.
+<details>
+<summary>Suno has no public API — here is what this does instead</summary>
 
-Lossless audio is not sitting on a CDN: Suno renders the WAV on demand and hands back a short-lived signed S3 URL. The public `media_urls` are an encrypted opus stream for the web player. Since Suno's September 2026 download caps, `download.mjs` resolves WAVs through the **Suno Studio download endpoint** — the route Suno documents as unlimited for Premier + Studio, measured not to touch the account's `download_usage` — and falls back to the legacy `convert_wav` + `wav_file/` pair for accounts without Studio (with an allowance guard). The full investigation is in [`docs/2026-09-suno-download-limits.md`](docs/2026-09-suno-download-limits.md). Each WAV is streamed straight to disk and verified by size against the clip's duration and by the clip id Suno embeds in the file.
+Everything calls Suno's internal `studio-api` from a logged-in suno.com tab, authenticated by the
+session token the page's own requests carry; the token never leaves the browser. Calls are
+concurrency-capped with `429` backoff.
 
-Submitting still needs the real UI: the create form has no clean submit endpoint, the lyrics box is a Lexical contenteditable that only accepts a genuine paste, and the sliders are Radix components that only move on real arrow keys. `submit.mjs` performs exactly that sequence from one Node process — which is what makes the token saving above possible even though the work is pure UI driving.
+Lossless audio is not sitting on a CDN: Suno renders the WAV on demand and returns a short-lived
+signed S3 URL (the public `media_urls` are an encoded stream for the web player). Accounts with Suno
+Studio resolve WAVs through the Studio download endpoint; others use the legacy `convert_wav` route,
+which counts against the monthly allowance and is guarded accordingly. The investigation, with
+measurements, is in [`docs/2026-09-suno-download-limits.md`](docs/2026-09-suno-download-limits.md).
+Each WAV is streamed to disk and verified by size against the clip's duration and by the clip id
+Suno embeds in the file.
 
-Neither script needs `claude --chrome`. They open their own persistent Chrome profile (one-time `--login`), kept outside the repo because it holds real credentials, and separate from both your normal browsing and the Claude in Chrome extension — Chrome ignores `--remote-debugging-port` on the default profile, and a profile directory is file-locked, so a dedicated one is required rather than cosmetic.
+Submitting still needs the real UI: the create form has no clean submit endpoint, the lyrics box is
+a Lexical contenteditable that only accepts a genuine paste, and the sliders only move on real arrow
+keys. `submit.mjs` performs exactly that sequence from one Node process.
+</details>
+
+## FAQ
+
+<details><summary><b>Is this official?</b></summary>
+
+No. Not affiliated with, endorsed by, or sponsored by Suno, Inc. "Suno" is a trademark of Suno, Inc.
+Your use of Suno remains subject to Suno's Terms of Service.
+</details>
+
+<details><summary><b>Can it give me more downloads than my plan allows?</b></summary>
+
+No. It has no "force" or "bypass" option of any kind. It reads your allowance, refuses an oversized
+batch on the counted route, and stops a run if the counter moves unexpectedly.
+</details>
+
+<details><summary><b>Where do my files go, and what else is stored?</b></summary>
+
+Only to the folder you pick. The extension keeps resume state, a single-run lock and your interface
+preferences in `chrome.storage.local` on your machine — never a token or song content.
+</details>
+
+---
 
 ## Develop
 
-```
-claude --chrome --plugin-dir <path-to-this-repo>
-```
-
-Edit a `SKILL.md`, then `/reload-plugins`. Bump `version` in `.claude-plugin/plugin.json` per change — that is the number the reload shows.
-
-Tests:
-
-```
+```bash
 npm test                          # unit tests, node:test, ~1s
 npx playwright install chromium   # once — the E2E suite needs the full chromium build
-npm run test:e2e                  # loads the unpacked extension in headless Chrome
+npm run test:e2e                  # loads the unpacked extension against a mocked suno.com
+npm run check:ext                 # manifest, permissions, core purity, locales — creates nothing
+npm run build:ext                 # dist/wav-exporter-for-suno-<version>.zip
+npm run release:ext               # same, only from a clean tree with no ext-v tag yet; prints SHA-256
 ```
 
-The E2E suite runs the extension against a mocked `suno.com`, studio-api and WAV host, so it never
-spends a download from your account. Branded Chrome and the headless shell both refuse
-`--load-extension`, which is why `playwright install chromium` is a separate step.
-
-`test:e2e` pins `--test-concurrency=3`. Node's default is one worker per core and each E2E test
-launches its own Chrome, so on a 24-core machine the default oversubscribes badly enough that
-tests *time out* rather than fail — which reads as a broken extension, not a busy machine.
-Measured over four runs: ~18s at 3, ~40s serial, and a spurious 122s timeout at the default.
-Three is the compromise and it still flaked once out of three runs while the desktop was under
-heavy load. **On CI, or whenever a timeout looks suspicious, re-run with `--test-concurrency=1`**
-— it has never flaked, and 40s is a cheap way to tell a real failure from a starved one.
-
-Packaging the extension:
-
-```
-npm run check:ext     # verify only — manifest, permissions, core purity, locales. Creates nothing
-npm run build:ext     # ...then write dist/wav-exporter-for-suno-<version>.zip
-npm run release:ext   # ...but only from a clean tree whose version has no ext-v tag yet; prints SHA-256
-```
-
-The zip holds exactly the files Chrome loads: `extension/store/**` and every `.md` are listing
-material and internal notes, so they are excluded, and the build fails if the archive's contents
-differ from that set in *either* direction. `release:ext` does not tag anything — it prints the
-`git tag ext-v<version> && git push --tags` for you to run once the upload is accepted.
-
-**Before submitting to the Web Store**, set `extension/manifest.json`'s `version` to `1.0.0` and
-run `npm run release:ext`; record the printed SHA-256 against the tag.
+The E2E suite mocks suno.com, studio-api and the WAV host, so it never spends a download. It pins
+`--test-concurrency=3` because each test launches its own Chrome; re-run a suspicious timeout with
+`--test-concurrency=1`. Plugin work: `claude --chrome --plugin-dir <path-to-this-repo>`, edit a
+`SKILL.md`, `/reload-plugins`. Conventions for contributors (and for Claude) are in
+[`CLAUDE.md`](CLAUDE.md); the extension's design system is in [`extension/DESIGN.md`](extension/DESIGN.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Made by [Gary Hsieh](https://garyhsieh.com).
