@@ -8,12 +8,11 @@
 // clean checkout with nothing but Node, and this repo does not take image libraries.
 // Deterministic: re-running it byte-for-byte reproduces the same files.
 //
-// The mark is three level-meter bars on a dark disc — the tallest in the middle, the
-// right-hand one in the chinagraph yellow the UI spends on the human's own choices
-// (extension/DESIGN.md). It is deliberately NOT a Suno mark and deliberately not a
-// letterform: §6 trademark risk on one side, and on the other, three bars survive being
-// drawn 16 pixels wide, which is the size that decides whether a toolbar icon reads.
-
+// The mark is the app's own header logo (extension/app.css #logo): five level-meter bars on
+// one baseline, the tallest in the middle and the only one in the accent blue, on a dark
+// rounded tile. It is deliberately NOT a Suno mark and not a letterform (§6 trademark risk).
+// At 16 and 32 px five bars turn to mush, so those sizes keep the middle three — same tile,
+// same accent bar, same silhouette.
 import { deflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -24,24 +23,41 @@ const ICON_DIR = path.join(ROOT, 'extension', 'icons');
 const STORE_DIR = path.join(ROOT, 'extension', 'store');
 const SIZES = [16, 32, 48, 128];
 
-// extension/DESIGN.md: panel #161F2B for the disc, page #0F1620 behind the promo tile,
-// text #E6EDF6 for the bars, accent #F2C14E for the one bar that carries it.
-const DISC = [0x16, 0x1f, 0x2b];
-const PAGE = [0x0f, 0x16, 0x20];
-const INK = [0xe6, 0xed, 0xf6];
-const ACCENT = [0xf2, 0xc1, 0x4e];
+// extension/DESIGN.md dark tokens: surface #17181B for the tile, bg #111214 behind the promo
+// tile, text #E6E7EA for the bars, accent #4C8DFF for the one bar that carries it.
+const TILE = [0x17, 0x18, 0x1b];
+const PAGE = [0x11, 0x12, 0x14];
+const INK = [0xe6, 0xe7, 0xea];
+const ACCENT = [0x4c, 0x8d, 0xff];
 
-// The glyph, in a 0..1 unit square mapped onto the icon, so every size is the same shape.
-// Bars are 0.16 wide with 0.09 gaps — at 16px that is a 2.6px bar and a 1.4px gap, which
-// is the whole reason the proportions are this coarse. They share a baseline at 0.72.
-const BAR_R = 0.035; // corner radius; invisible at 16px, keeps 128px from looking stamped
-const GLYPH = [
-  { x0: 0.17, x1: 0.33, y0: 0.38, y1: 0.72, ink: INK },
-  { x0: 0.42, x1: 0.58, y0: 0.26, y1: 0.72, ink: INK },
-  { x0: 0.67, x1: 0.83, y0: 0.44, y1: 0.72, ink: ACCENT },
-];
+// The header logo's bar heights, left to right (app.css #logo i:nth-child scaleY).
+const HEIGHTS = [0.45, 0.8, 1, 0.6, 0.3];
+const BASE = 0.7; // shared baseline, in the tile's unit square
+const TALL = 0.42; // the tallest bar's height
 
-const SS = 4; // supersampling factor per axis — smooths the disc edge and the bar corners
+/** The bars for one rendered size, in a 0..1 unit square. */
+function glyphFor(size) {
+  const idx = size <= 32 ? [1, 2, 3] : [0, 1, 2, 3, 4];
+  const w = size <= 32 ? 0.16 : 0.088;
+  const gap = size <= 32 ? 0.09 : 0.04;
+  const total = idx.length * w + (idx.length - 1) * gap;
+  const x0 = 0.5 - total / 2;
+  return idx.map((k, n) => ({
+    x0: x0 + n * (w + gap),
+    x1: x0 + n * (w + gap) + w,
+    y0: BASE - TALL * HEIGHTS[k],
+    y1: BASE,
+    ink: k === 2 ? ACCENT : INK,
+  }));
+}
+
+// The Web Store asks for a 128px icon whose artwork is 96px with 16px of transparent margin;
+// the toolbar sizes use the whole square.
+const insetFor = (size) => (size >= 128 ? 16 / 128 : 0);
+const TILE_R = 0.24; // tile corner radius, as a share of the tile's side
+
+const BAR_R = 0.03; // corner radius; invisible at 16px, keeps 128px from looking stamped
+const SS = 4; // supersampling factor per axis — smooths the tile edge and the bar corners
 
 /** Is (ux,uy) inside this bar, counting its rounded corners? */
 function inBar(ux, uy, b) {
@@ -52,12 +68,24 @@ function inBar(ux, uy, b) {
   return Math.hypot(dx, dy) <= r;
 }
 
+/** Is (ux,uy) inside the rounded tile inset by `m` on each side? */
+function inTile(ux, uy, m) {
+  const side = 1 - 2 * m;
+  const r = TILE_R * side;
+  const dx = Math.max(m + r - ux, 0, ux - (1 - m - r));
+  const dy = Math.max(m + r - uy, 0, uy - (1 - m - r));
+  return Math.hypot(dx, dy) <= r;
+}
+
 /** Which shapes cover one supersample point, in unit-square coordinates. */
-function sample(ux, uy) {
-  const inDisc = Math.hypot(ux - 0.5, uy - 0.5) <= 0.5;
+function sample(ux, uy, glyph, m) {
+  const inside = inTile(ux, uy, m);
+  // Bars are laid out on the tile, so map the point into the tile's own unit square.
+  const tx = (ux - m) / (1 - 2 * m);
+  const ty = (uy - m) / (1 - 2 * m);
   let bar = -1;
-  for (let i = 0; i < GLYPH.length && bar < 0; i++) if (inBar(ux, uy, GLYPH[i])) bar = i;
-  return { inDisc, bar };
+  for (let i = 0; i < glyph.length && bar < 0; i++) if (inBar(tx, ty, glyph[i])) bar = i;
+  return { inside, bar };
 }
 
 // 8-bit RGBA, straight (non-premultiplied) alpha, as PNG colour type 6 expects.
@@ -65,14 +93,16 @@ function sample(ux, uy) {
 function renderRGBA(size) {
   const px = Buffer.alloc(size * size * 4);
   const total = SS * SS;
+  const GLYPH = glyphFor(size);
+  const m = insetFor(size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let disc = 0;
       const barHits = new Array(GLYPH.length).fill(0);
       for (let sy = 0; sy < SS; sy++) {
         for (let sx = 0; sx < SS; sx++) {
-          const { inDisc, bar } = sample((x + (sx + 0.5) / SS) / size, (y + (sy + 0.5) / SS) / size);
-          if (!inDisc) continue;
+          const { inside, bar } = sample((x + (sx + 0.5) / SS) / size, (y + (sy + 0.5) / SS) / size, GLYPH, m);
+          if (!inside) continue;
           disc++;
           if (bar >= 0) barHits[bar]++;
         }
@@ -82,7 +112,7 @@ function renderRGBA(size) {
       // pixel straddling two bars (possible at 16px) lands between them instead of on one.
       const discShare = disc === 0 ? 0 : (disc - barHits.reduce((a, b) => a + b, 0)) / disc;
       for (let c = 0; c < 3; c++) {
-        let v = DISC[c] * discShare;
+        let v = TILE[c] * discShare;
         for (let i = 0; i < GLYPH.length; i++) v += GLYPH[i].ink[c] * (disc === 0 ? 0 : barHits[i] / disc);
         px[o + c] = Math.round(v);
       }
