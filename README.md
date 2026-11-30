@@ -9,7 +9,7 @@ JSON beside every file. No API keys, no servers, no anti-bot tricks: it works th
 session you are already signed in with.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Chrome extension](https://img.shields.io/badge/Chrome_extension-1.0.0_·_in_review-4c8dff?logo=googlechrome&logoColor=white)](#-chrome-extension)
+[![Chrome Web Store](https://img.shields.io/chrome-web-store/v/jhaellkdpkjjhehlkbnkngmdkeahpnne?label=Chrome%20Web%20Store&logo=googlechrome&logoColor=white&color=4c8dff)](https://chromewebstore.google.com/detail/wav-exporter-for-suno/jhaellkdpkjjhehlkbnkngmdkeahpnne)
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code_plugin-0.14.0-d97757)](#-claude-code-skills)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-2ea043)
 
@@ -70,8 +70,8 @@ change it.
 
 ### Install
 
-- **Chrome Web Store** — submitted, in review. <!-- store link after publication -->
-- **Load unpacked** (now) — clone this repo → `chrome://extensions` → turn on **Developer mode** →
+- **[Chrome Web Store](https://chromewebstore.google.com/detail/wav-exporter-for-suno/jhaellkdpkjjhehlkbnkngmdkeahpnne)** — one click: **Add to Chrome**.
+- **Load unpacked** (to run the latest code) — clone this repo → `chrome://extensions` → turn on **Developer mode** →
   **Load unpacked** → select the `extension/` folder.
 
 Requires **Chrome 122+**. Open the extension, sign in to suno.com in the tab it opens if you are
