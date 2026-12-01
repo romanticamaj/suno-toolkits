@@ -9,7 +9,7 @@
   "homepage_url": "https://garyhsieh.com",
   "action": { "default_title": "__MSG_extName__" },
   "background": { "service_worker": "sw.js", "type": "module" },
-  "permissions": ["storage"],
+  "permissions": ["storage", "notifications"],
   "host_permissions": ["https://suno.com/*", "https://suno-data-uploads.s3.amazonaws.com/*"],
   "content_scripts": [
     { "matches": ["https://suno.com/*"], "js": ["cs-main.js"], "world": "MAIN", "run_at": "document_start" },

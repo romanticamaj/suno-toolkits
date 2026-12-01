@@ -37,6 +37,8 @@ import {
 import { createWave } from './batch-wave.mjs';
 import { COLUMNS, COLUMN_MAX, clampColumn, validColumnWidths } from './columns.mjs';
 import { songUrl } from './suno-client.mjs';
+import { sanitize } from '../core/naming.mjs';
+import { songNotes } from './song-notes.mjs';
 
 /** planFiles' ceiling for the extension: it cannot see the output folder's path. See core/naming.mjs. */
 const MAX_FILE_CHARS = 180;
@@ -136,11 +138,14 @@ export function describeError(error, S) {
  * @param {{run: Function}} deps.engine         ./engine.mjs (injected so a test can fake a run)
  * @param {object} deps.store                   ./store.mjs, already bound to `chrome` by main.mjs
  * @param {{fetchWav: Function, sleep: Function, now: Function, newJobId: Function}} deps.runtime
+ * @param {{reset: Function, progress: Function, finish: Function}} [deps.attention]  ./attention.mjs,
+ *   bound to the browser by main.mjs: the toolbar badge, the tab title and the end-of-run notification
  * @returns {{init: () => Promise<void>}}
  */
 export function createUi({
   document, strings, uiLanguage, client, outMode, outputDir, version, probes, runDoctor, homepage = '',
   engine, store, runtime,
+  attention = { reset() {}, progress() {}, finish() {} },
 }) {
   /** The live locale table. Rebound by the language switch; see the note at the top of the file. */
   let S = strings.en;
@@ -1890,7 +1895,10 @@ export function createUi({
     try {
       state.job = job;
       paintJob(job);
-      if (!dryRun) persist(job);
+      if (!dryRun) {
+        persist(job);
+        attention.progress(job, S);
+      }
     } catch { /* see above: a broken repaint must not be charged to the transfer */ }
   }
 
@@ -1901,22 +1909,30 @@ export function createUi({
    *   §0 principle 2: this is the SAME run down the SAME path, only shorter. There is no flag
    *   here that changes the route, the guard or the tripwire, and engine C7 skips anything
    *   already verified on disk, so re-running a selection costs nothing for what is saved.
+   * @param {string|null} [o.folder] the project folder inside the picked one. Omitted: one named
+   *   after the workspace. A resume passes the interrupted job's own value, and `null` for a job
+   *   from before project folders existed, so its files are found where they were saved.
    */
-  async function startRun({ dryRun, onlyIds = null }) {
+  async function startRun({ dryRun, onlyIds = null, folder }) {
     const ids = onlyIds && onlyIds.length
       ? onlyIds.filter((id) => state.rows.has(id)) : [...state.picked];
     if (state.running || !state.out || !ids.length || !state.ws) return;
     note($('#run-note'), '');
 
     const opts = optionsFromForm();
-    const job = newJob({
-      workspace: { id: state.ws.id, name: state.ws.name },
-      outDirName: state.out.name,
-      options: { onlyIds: ids, wait: opts.wait, waitTimeoutMin: opts.waitTimeoutMin, dryRun },
-      version,
-      now: runtime.now(),
-      id: runtime.newJobId(),
-    });
+    // One folder per workspace inside the one the user picked, named the way files are named.
+    const sub = folder === undefined ? (sanitize(String(state.ws.name || '')) || 'Suno') : folder;
+    const job = {
+      ...newJob({
+        workspace: { id: state.ws.id, name: state.ws.name },
+        outDirName: sub ? `${state.out.name}/${sub}` : state.out.name,
+        options: { onlyIds: ids, wait: opts.wait, waitTimeoutMin: opts.waitTimeoutMin, dryRun },
+        version,
+        now: runtime.now(),
+        id: runtime.newJobId(),
+      }),
+      folder: sub || null,
+    };
 
     // C20. A preview writes no file and touches no stored job, so it takes no lock: refusing a
     // read-only plan because another tab is downloading would be a refusal with nothing behind it.
@@ -1958,6 +1974,7 @@ export function createUi({
       setProgressView('strip');
       show($('#progress'), true);
       paintJob(job);
+      attention.reset();
     }
     setLocked(true);
     let latest = job;
@@ -1975,6 +1992,10 @@ export function createUi({
         now: runtime.now,
         version,
         signal: controller.signal,
+        // The `<name>.txt` beside each take, in the language the user is reading right now.
+        songNotes: (p) => songNotes({
+          clip: p.clip, file: p.file, variant: p.variant, S, exportedAt: runtime.now(), version,
+        }),
       }, { onChange: (j) => { latest = j; if (!dryRun) onJobChange(j, dryRun); } });
     } catch (e) {
       // engine.run folds its own failures into job.fatal and still returns; reaching here means
@@ -2003,6 +2024,10 @@ export function createUi({
     state.job = final;
     paintJob(final);
     paintOutcome(final, dryRun);
+    // Outside the tab: the badge's verdict, and one notification if the user is elsewhere.
+    if (!dryRun) {
+      try { attention.finish(final, S); } catch { /* a side show; the outcome is already painted */ }
+    }
     // Offered straight away when something the user asked for is still missing — most of all when
     // the run stopped because the tab or the session went away, which is the case the banner and
     // the "press Resume" wording in the summary are both written for.
@@ -2320,7 +2345,8 @@ export function createUi({
     }
     state.picked = new Set(picked);
     syncPicks();
-    await startRun({ dryRun: false });
+    // Back into the interrupted job's own folder; a job from before project folders has none.
+    await startRun({ dryRun: false, folder: job.folder ?? null });
   }
 
   function wireResume() {

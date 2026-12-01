@@ -65,4 +65,11 @@ export class MemOutputDir extends OutputDir {
   async remove(fileName) {
     this.files.delete(fileName);
   }
+
+  /** Same contract as HandleOutputDir.dir: created on first use, the same folder every time. */
+  async dir(name) {
+    if (!this.dirs) this.dirs = new Map();
+    if (!this.dirs.has(name)) this.dirs.set(name, new MemOutputDir(`${this._name}/${name}`));
+    return this.dirs.get(name);
+  }
 }

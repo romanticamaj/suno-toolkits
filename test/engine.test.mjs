@@ -61,10 +61,16 @@ const RESULT = '_download_result.json';
 function mkClock(barrier = null) {
   let t = 0;
   const slept = [];
+  // The spacing between conversion requests (wav-source KICK_GAP_MS) is kept apart: it is not a
+  // poll or a backoff, every pinned `slept` sequence below predates it, and it must not stall on
+  // a test's barrier — that barrier exists to park retry backoffs, not the kick-off.
+  const kickGaps = [];
   return {
     slept,
+    kickGaps,
     now: () => t,
-    sleep: async (ms) => {
+    sleep: async (ms, why) => {
+      if (why === 'kick-gap') { kickGaps.push(ms); t += ms; return; }
       slept.push(ms);
       t += ms;
       if (barrier) await barrier.promise;
@@ -377,6 +383,7 @@ test('a clip whose conversion is refused fails alone, the rest of the batch stil
   assert.equal(job.clips[A].status, 'failed');
   assert.equal(job.clips[A].error, 'convert_wav HTTP 403');
   assert.equal(client.studioPolls.get(A), 1, 'a refused clip is not then polled for a URL');
+  assert.equal(clock.kickGaps.length, 3, 'four conversion requests, spaced: a gap before each but the first');
   for (const id of [B, C, D]) assert.equal(job.clips[id].status, 'ok');
   assert.equal(resultOf(out).ok, 3);
 });
@@ -1016,4 +1023,88 @@ test('a DOMException from createWritable is the same verdict — the two Chrome 
   assert.deepEqual(clock.slept, []);
   for (const id of [A, C, D]) assert.equal(job.clips[id].status, 'ok');
   assert.equal(resultOf(out).failed, 1);
+});
+
+// ─────────────────────────────────── project folder + the `<name>.txt` note (owner, 2026-12-01)
+
+/** A root whose dir() hands out one mkOut() per name and remembers what was asked for. */
+function mkRoot() {
+  const root = mkOut();
+  root.asked = [];
+  root.subs = new Map();
+  root.dir = async (name) => {
+    root.asked.push(name);
+    if (!root.subs.has(name)) root.subs.set(name, mkOut());
+    return root.subs.get(name);
+  };
+  return root;
+}
+const txt = (id) => `${FILE[id]}.txt`;
+const notesOf = (p) => `notes for ${p.file} (${p.variant}) — ${p.clip.title}`;
+
+test('a job with a folder writes every file of the run into that folder, and a note beside each take', async () => {
+  const client = fakeClient({ completeFromListCall: 1 });
+  const root = mkRoot();
+  const clock = mkClock();
+  const job = await run({ ...mkJob(), folder: 'Lakeside Nocturne' }, {
+    client, out: root, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.1',
+    songNotes: notesOf,
+  }, {});
+
+  assert.equal(job.phase, 'done');
+  assert.deepEqual(root.asked, ['Lakeside Nocturne'], 'the folder is opened once, by name');
+  assert.deepEqual([...root.files.keys()], [], 'nothing lands beside the project folder');
+  const sub = root.subs.get('Lakeside Nocturne');
+  for (const id of [A, B, C, D]) {
+    for (const name of [wav(id), json(id), txt(id)]) assert.ok(sub.files.has(name), name);
+  }
+  assert.ok(sub.files.has(RESULT), 'the result file belongs with the files it describes');
+  assert.equal(new TextDecoder().decode(sub.files.get(txt(A))), `notes for ${FILE[A]} (a) — Night Air`);
+});
+
+test('a preview with a folder creates nothing — not even the empty folder', async () => {
+  const client = fakeClient({ completeFromListCall: 1 });
+  const root = mkRoot();
+  const clock = mkClock();
+  await run({ ...mkJob({ dryRun: true }), folder: 'Lakeside Nocturne' }, {
+    client, out: root, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.1',
+    songNotes: notesOf,
+  }, {});
+  assert.deepEqual(root.asked, []);
+});
+
+test('a job from before project folders resumes in the folder it began in, so nothing is downloaded twice', async () => {
+  const client = fakeClient({ completeFromListCall: 1 });
+  const root = mkRoot();
+  const clock = mkClock();
+  const job = await run(mkJob(), {
+    client, out: root, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.1',
+    songNotes: notesOf,
+  }, {});
+  assert.equal(job.phase, 'done');
+  assert.deepEqual(root.asked, []);
+  assert.ok(root.files.has(wav(A)) && root.files.has(txt(A)));
+});
+
+test('a take already on disk gets its note too, and a note that cannot be written fails nothing', async () => {
+  const client = fakeClient({ completeFromListCall: 1 });
+  const root = mkRoot();
+  const clock = mkClock();
+  const failing = (p) => { if (p.id === B) throw new Error('disk said no'); return notesOf(p); };
+  const job = await run({ ...mkJob(), folder: 'Lakeside Nocturne' }, {
+    client, out: root, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.1',
+    songNotes: failing,
+  }, {});
+  for (const id of [A, B, C, D]) assert.equal(job.clips[id].status, 'ok', FILE[id]);
+  assert.ok(job.log.some((l) => l.level === 'warn' && l.msg.includes(txt(B))), 'the missing note is said in the log');
+
+  // Run again over the same folder: every take is skipped as verified, and each still gets a note.
+  const sub = root.subs.get('Lakeside Nocturne');
+  sub.files.delete(txt(A));
+  const again = await run({ ...mkJob(), jobId: 'job-2', folder: 'Lakeside Nocturne' }, {
+    client, out: root, fetchWav: fakeFetchWav(client), sleep: clock.sleep, now: clock.now, version: '1.0.1',
+    songNotes: notesOf,
+  }, {});
+  assert.equal(again.clips[A].status, 'skipped');
+  assert.ok(sub.files.has(txt(A)));
 });

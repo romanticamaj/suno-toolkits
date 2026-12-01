@@ -306,6 +306,33 @@ export const en = {
     eta: (min, sec) => (min > 0 ? `${min} min ${sec} s` : `${sec} s`),
   },
 
+  /** The `<name>.txt` note beside each exported take (song-notes.mjs). Field labels reuse view.details. */
+  notes: {
+    byline: (app, version, when) => `Exported by ${app}${version ? ` ${version}` : ''}${when ? ` · ${when}` : ''}`,
+    take: 'Take',
+    length: 'Length',
+    voice: 'Voice',
+    type: 'Suno type',
+    description: 'Song description',
+    files: 'Files',
+    audio: 'the audio, lossless WAV',
+    metadata: 'everything Suno returned for this take',
+  },
+  /**
+   * Seen outside the app tab (attention.mjs): one system notification when a run ends. Short —
+   * Windows and macOS clip a notification body after about two lines.
+   */
+  attention: {
+    doneTitle: 'Export finished',
+    doneMessage: (n, folder) => `${n === 1 ? '1 take is' : `${n} takes are`} saved in “${folder}”`,
+    partialTitle: (n) => (n === 1 ? '1 take did not export' : `${n} takes did not export`),
+    partialMessage: 'Open the exporter to see which, and retry them in one click',
+    pausedTitle: 'Export paused',
+    signedOut: 'Sign in to suno.com again, then press Resume in the exporter',
+    lostTab: 'The suno.com tab was closed. Open the exporter and press Resume',
+    failedTitle: 'Export failed',
+    failedMessage: 'Open the exporter to see why',
+  },
   /**
    * The run: its two options, its three buttons, the live progress and the closing report.
    *
@@ -763,6 +790,28 @@ export const zh_TW = {
     eta: (min, sec) => (min > 0 ? `${min} 分 ${sec} 秒` : `${sec} 秒`),
   },
 
+  notes: {
+    byline: (app, version, when) => `由 ${app}${version ? ` ${version}` : ''} 匯出${when ? ` · ${when}` : ''}`,
+    take: 'Take',
+    length: '長度',
+    voice: '演唱',
+    type: 'Suno 類型',
+    description: '歌曲描述',
+    files: '檔案',
+    audio: '音檔，無損 WAV',
+    metadata: 'Suno 回傳的完整原始資料',
+  },
+  attention: {
+    doneTitle: '匯出完成',
+    doneMessage: (n, folder) => `${n} 首已存進「${folder}」`,
+    partialTitle: (n) => `匯出結束，有 ${n} 首沒成功`,
+    partialMessage: '打開工具看是哪幾首，可以一鍵重試',
+    pausedTitle: '匯出暫停了',
+    signedOut: '請重新登入 suno.com，再回到工具按「續傳」',
+    lostTab: 'suno.com 分頁被關掉了，回到工具按「續傳」',
+    failedTitle: '匯出失敗',
+    failedMessage: '打開工具看原因',
+  },
   run: {
     title: '匯出',
     progressLabel: '匯出進度',

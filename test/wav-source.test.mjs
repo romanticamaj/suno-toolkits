@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { kickOff, waitWavUrl } from '../extension/src/app/wav-source.mjs';
+import { kickOff, waitWavUrl, KICK_GAP_MS, KICK_JITTER_MS } from '../extension/src/app/wav-source.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE_PATH = path.join(HERE, '..', 'extension', 'src', 'app', 'wav-source.mjs');
@@ -206,7 +206,7 @@ test('kickOff studio: records non-429 HTTP errors only, five wide', async () => 
     return Promise.all(items.map((it, i) => fn(it, i)));
   };
 
-  const out = await kickOff(c, 'studio', ['a', 'b', 'c'], { pool: spyPool });
+  const out = await kickOff(c, 'studio', ['a', 'b', 'c'], { pool: spyPool, sleep: async () => {} });
 
   // A 429 is "ask again later", not "your plan cannot export WAV" — apiRetry already backed off
   // six times, and marking it a convertError would abort a clip that is merely throttled.
@@ -223,13 +223,57 @@ test('kickOff legacy: POSTs convert_wav and records any HTTP error (204 arrives 
     [LEGACY_KICK('c')]: [{ __error: 429 }],
   });
 
-  const out = await kickOff(c, 'legacy', ['a', 'b', 'c']);
+  const out = await kickOff(c, 'legacy', ['a', 'b', 'c'], { sleep: async () => {} });
 
   // Unlike studio, the legacy kick-off is a one-shot POST: a 429 here means the conversion was
   // never queued, so it has to be reported rather than silently waited out.
   assert.deepEqual(out, { a: null, b: 402, c: 429 });
   assert.deepEqual(c.calls.map((x) => x.path), [LEGACY_KICK('a'), LEGACY_KICK('b'), LEGACY_KICK('c')]);
   for (const call of c.calls) assert.equal(call.init.method, 'POST');
+});
+
+// ─────────────────────────────────────── kickOff · spacing (don't look like a flood to Suno)
+
+test('kickOff spaces the conversion requests: none for the first, then gap + jitter before each', async () => {
+  const log = [];
+  const c = {
+    apiRetry(p) { log.push(`call ${p.split('/')[4]}`); return Promise.resolve({ ok: true, status: 'processing' }); },
+  };
+  const sleep = async (ms) => { log.push(`sleep ${ms}`); };
+
+  await kickOff(c, 'studio', ['a', 'b', 'c', 'd'], { sleep, random: () => 0.5 });
+
+  // Five workers may be in flight, but they START one at a time: every request after the first
+  // waits its turn at one shared gate, so 100 takes are ~1.5–2.5 s apart, not five per instant.
+  const gap = KICK_GAP_MS + Math.floor(0.5 * KICK_JITTER_MS);
+  assert.deepEqual(log, ['call a', `sleep ${gap}`, 'call b', `sleep ${gap}`, 'call c', `sleep ${gap}`, 'call d']);
+  assert.ok(KICK_GAP_MS >= 1500, 'at least 1.5 s between conversion requests');
+  assert.ok(KICK_JITTER_MS >= 1000, 'with up to 1 s of jitter, so the spacing is not a fixed beat');
+});
+
+test('kickOff after Stop sends no further conversion requests and does not throw', async () => {
+  const ac = new AbortController();
+  const called = [];
+  const c = {
+    apiRetry(p) {
+      const id = p.split('/')[4];
+      called.push(id);
+      if (id === 'b') ac.abort();
+      return Promise.resolve({ ok: true, status: 'processing' });
+    },
+  };
+
+  const out = await kickOff(c, 'studio', ['a', 'b', 'c', 'd'], { sleep: async () => {}, signal: ac.signal });
+
+  // Throwing here would reach the engine as a fatal error and paint a Stop as a failed run; the
+  // downloads after it already check the signal, so returning quietly ends the run as 'stopped'.
+  assert.deepEqual(called, ['a', 'b']);
+  assert.deepEqual(out, { a: null, b: null, c: null, d: null });
+});
+
+test('the engine hands kickOff its clock and the Stop signal', () => {
+  const src = fs.readFileSync(path.join(HERE, '..', 'extension', 'src', 'app', 'engine.mjs'), 'utf8');
+  assert.match(src, /kickOff\(client, route, todo\.map\(\(p\) => p\.id\), \{ sleep, random, signal \}\)/);
 });
 
 // ───────────────────────────────────────────────────────────────── source-level guarantees

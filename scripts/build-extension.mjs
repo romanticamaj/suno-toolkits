@@ -27,7 +27,7 @@ const PKG_NAME = 'wav-exporter-for-suno';
 // §0 principle 3, made mechanical. These are promises to the user, so they are compared
 // with exact deep equality — not "contains" — including order: any drift, in either
 // direction, is a policy change that a human must look at before a zip leaves the machine.
-const EXPECTED_PERMISSIONS = ['storage'];
+const EXPECTED_PERMISSIONS = ['storage', 'notifications'];
 const EXPECTED_HOST_PERMISSIONS = ['https://suno.com/*', 'https://suno-data-uploads.s3.amazonaws.com/*'];
 
 // src/core/** is the pure layer: plain data in, plain data out. Keeping these strings out

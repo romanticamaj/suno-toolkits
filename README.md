@@ -58,8 +58,13 @@ change it.
 
 - **Lossless WAV**, 48 kHz / 16-bit stereo, exactly as Suno renders it, verified by size and by
   the clip id embedded in the file.
-- **A `.json` beside every `.wav`** with the song's full metadata as Suno returned it, plus one
-  `_download_result.json` per run.
+- **One folder per workspace** inside the folder you pick, so projects never mix.
+- **A `.json` beside every `.wav`** with the song's full metadata as Suno returned it, **and a
+  `.txt`** a person can read: style prompt, excluded styles, sliders, model, length and lyrics.
+  Plus one `_download_result.json` per run.
+- **Progress outside the tab.** The toolbar icon shows how far the run is, the tab title shows the
+  count, and one system notification says how it ended if you were busy elsewhere.
+- **Gentle on Suno.** WAV requests go out one at a time, about two seconds apart.
 - **Resume** after a closed tab, a reload or a dropped network — verified files are skipped.
 - **Doctor** — seven checks (connection, sign-in, account read, workspace list, output folder, WAV
   host permission, actual download host) before you spend anything.

@@ -67,12 +67,23 @@ function seededJob() {
   return job;
 }
 
-const opfsNames = (app) => app.evaluate(async () => {
-  const dir = await navigator.storage.getDirectory();
+/**
+ * Every run writes into its workspace's own folder inside the one picked (1.0.1). `folder: null`
+ * reads the picked folder itself — where a job from before project folders keeps writing.
+ */
+const opfsNames = (app, folder = LAKESIDE) => app.evaluate(async (f) => {
+  let dir = await navigator.storage.getDirectory();
+  if (f) {
+    try {
+      dir = await dir.getDirectoryHandle(f);
+    } catch {
+      return [];
+    }
+  }
   const names = [];
-  for await (const name of dir.keys()) names.push(name);
+  for await (const [name, h] of dir.entries()) if (h.kind === 'file') names.push(name);
   return names.sort();
-});
+}, folder);
 
 const storage = (app) => app.evaluate(() => chrome.storage.local.get(['job', 'ui']));
 
@@ -82,6 +93,26 @@ async function openApp(h, extra = '') {
   await app.goto(`${h.appUrl}&fast=1${extra}`);
   return app;
 }
+
+test('E-6: a job started with a project folder resumes into that same folder', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip', completeAfterListCalls: 2 });
+    await h.serviceWorker.evaluate((job) => chrome.storage.local.set({ job }), { ...seededJob(), folder: LAKESIDE });
+    await openSuno(h);
+    const app = await openApp(h);
+
+    await app.waitForSelector('#resume:not([hidden])', { timeout: 120000 });
+    await app.click('#resume-go');
+    await app.waitForSelector('#outcome:not([hidden])', { timeout: 120000 });
+
+    assert.equal(await app.textContent('#prog-count'), '4/4 exported');
+    assert.equal((await opfsNames(app)).filter((n) => n.endsWith('.wav')).length, 4);
+    assert.deepEqual((await opfsNames(app, null)), [], 'nothing loose in the picked folder');
+  } finally {
+    await h.close();
+  }
+});
 
 test('E-6: an unfinished job from a previous session is offered back, with how far it got', async () => {
   const h = await launchWithExtension({ outMode: 'opfs' });
@@ -104,7 +135,11 @@ test('E-6: an unfinished job from a previous session is offered back, with how f
     // the mock only finishes mid-run — so the resumed run has to reach the whole four.
     assert.equal(await app.textContent('#prog-count'), '4/4 exported');
     assert.equal(await app.evaluate(() => document.getElementById('resume').hidden), true);
-    assert.equal((await opfsNames(app)).filter((n) => n.endsWith('.wav')).length, 4);
+    // The seeded job predates project folders (it has no `folder`), so it resumes where it began:
+    // in the picked folder itself. A new subfolder would hide every take it had already saved
+    // from C7's on-disk check, and they would all be downloaded a second time.
+    assert.equal((await opfsNames(app, null)).filter((n) => n.endsWith('.wav')).length, 4);
+    assert.deepEqual(await opfsNames(app), [], 'no project folder was made for an old job');
   } finally {
     await h.close();
   }

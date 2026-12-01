@@ -50,7 +50,13 @@ const openApp = async (h) => {
 };
 
 const opfsNames = (app) => app.evaluate(async () => {
-  const dir = await navigator.storage.getDirectory();
+  // Every run writes into its workspace's own folder inside the one picked (1.0.1).
+  let dir;
+  try {
+    dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Lakeside Nocturne');
+  } catch {
+    return [];
+  }
   const names = [];
   for await (const name of dir.keys()) names.push(name);
   return names.sort();

@@ -13,6 +13,7 @@ import * as strings from './strings.mjs';
 import * as outputDir from './output-dir.mjs';
 import * as engine from './engine.mjs';
 import { saveJob, clearJob, loadJob, acquireActive, heartbeat, releaseActive } from './store.mjs';
+import { createAttention } from './attention.mjs';
 
 const params = new URL(location).searchParams;
 
@@ -51,6 +52,37 @@ const UI_KEY = 'ui';
  * The whole locale module, not one table: the page offers a language switch, so ui.mjs needs
  * `pick` and the list of languages, not a table chosen once at load time.
  */
+/**
+ * What a run shows outside this tab (attention.mjs): the toolbar badge, this tab's title, and one
+ * system notification when it ends. `chrome.action` and `chrome.notifications` are read here so
+ * attention.mjs never names a browser global. A click on our notification brings this tab back.
+ */
+// These chrome.* calls return promises in MV3; a rejected one (say, the permission was removed
+// by policy) must not surface as an unhandled rejection from what is only a side show.
+const quiet = (p) => { if (p && typeof p.catch === 'function') p.catch(() => {}); };
+const attention = createAttention({
+  setBadge: ({ text, color }) => {
+    quiet(chrome.action.setBadgeText({ text }));
+    if (color) quiet(chrome.action.setBadgeBackgroundColor({ color }));
+  },
+  setTitle: (t) => { document.title = t; },
+  notify: ({ id, title, message }) => quiet(chrome.notifications.create(id, {
+    type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title, message, priority: 0,
+  })),
+  clearNotification: (id) => quiet(chrome.notifications.clear(id)),
+  isWatched: () => document.visibilityState === 'visible' && document.hasFocus(),
+  onNotificationClick: (fn) => chrome.notifications.onClicked.addListener(fn),
+  onVisible: (fn) => document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') fn();
+  }),
+  focusSelf: () => chrome.tabs.getCurrent((tab) => {
+    if (!tab) return;
+    quiet(chrome.tabs.update(tab.id, { active: true }));
+    quiet(chrome.windows.update(tab.windowId, { focused: true }));
+  }),
+});
+attention.reset();
+
 const ui = createUi({
   document,
   strings,
@@ -94,6 +126,7 @@ const ui = createUi({
     now: Date.now,
     newJobId: () => crypto.randomUUID(),
   },
+  attention,
 });
 
 ui.init();

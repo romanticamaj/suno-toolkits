@@ -49,14 +49,20 @@ async function openAppOnLakeside(h) {
 }
 
 const opfsNames = (app) => app.evaluate(async () => {
-  const dir = await navigator.storage.getDirectory();
+  // Every run writes into its workspace's own folder inside the one picked (1.0.1).
+  let dir;
+  try {
+    dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Lakeside Nocturne');
+  } catch {
+    return [];
+  }
   const names = [];
   for await (const name of dir.keys()) names.push(name);
   return names.sort();
 });
 
 const opfsJson = (app, name) => app.evaluate(async (n) => {
-  const dir = await navigator.storage.getDirectory();
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Lakeside Nocturne');
   const file = await (await dir.getFileHandle(n)).getFile();
   return JSON.parse(await file.text());
 }, name);
@@ -154,6 +160,21 @@ test('E-5: a real export lands wav + sidecar + result file, and the screen repor
     const names = await opfsNames(app);
     assert.equal(names.filter((n) => n.endsWith('.wav')).length, 3);
     assert.equal(names.filter((n) => n.endsWith('.json') && n !== RESULT_FILE).length, 3);
+    // The human-readable note beside each take, in the page's language (English here).
+    assert.equal(names.filter((n) => n.endsWith('.txt')).length, 3);
+    const note = await app.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Lakeside Nocturne');
+      return (await (await dir.getFileHandle('Lakeside Nocturne - Night Air_a.txt')).getFile()).text();
+    });
+    assert.match(note, /^Night Air\nExported by WAV Exporter for Suno /);
+    assert.match(note, /== Files ==\nLakeside Nocturne - Night Air_a\.wav/);
+    // …and the folder the user picked holds the project folder, nothing loose beside it.
+    const top = await app.evaluate(async () => {
+      const out = [];
+      for await (const [name, h] of (await navigator.storage.getDirectory()).entries()) out.push(`${h.kind}:${name}`);
+      return out.sort();
+    });
+    assert.deepEqual(top, ['directory:Lakeside Nocturne']);
     assert.ok(names.includes(RESULT_FILE), `no result file among ${JSON.stringify(names)}`);
     assert.ok(names.includes(`${LAKESIDE} - Night Air_a.wav`), JSON.stringify(names));
 
@@ -182,6 +203,45 @@ test('E-5: a real export lands wav + sidecar + result file, and the screen repor
     const after = await storage(app);
     assert.equal(after.job.phase, 'done');
     assert.equal(after.activeJob, undefined, 'the single-run lock must be released when the run ends');
+
+    // Outside the tab (attention.mjs): the toolbar badge and the tab title carry the verdict, and
+    // one notification says so if this tab was not the one in front — never when it was.
+    assert.equal(await app.evaluate(() => chrome.action.getBadgeText({})), '✓');
+    assert.equal(await app.title(), '✓ Done · WAV Exporter for Suno');
+    const seen = await app.evaluate(async () => ({
+      watched: document.visibilityState === 'visible' && document.hasFocus(),
+      ids: Object.keys(await chrome.notifications.getAll()),
+    }));
+    assert.deepEqual(seen.ids, seen.watched ? [] : [`wav-export-${after.job.jobId}`], JSON.stringify(seen));
+  } finally {
+    await h.close();
+  }
+});
+
+test('a run that ends while the user is on another tab says so in one notification, and the badge carries the verdict', async () => {
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+
+    // The user goes elsewhere while it runs. Playwright emulates focus for every page, so a
+    // second tab cannot take it away; this is the predicate main.mjs asks, answered "not here".
+    // Everything after it is real: chrome.notifications and chrome.action, in a real Chrome.
+    await app.evaluate(() => { document.hasFocus = () => false; });
+    await app.click('#start');
+    await waitForOutcome(app);
+
+    const seen = await app.evaluate(async () => ({
+      watched: document.visibilityState === 'visible' && document.hasFocus(),
+      notes: await chrome.notifications.getAll(),
+      badge: await chrome.action.getBadgeText({}),
+    }));
+    const { job } = await storage(app);
+    assert.equal(seen.watched, false, 'the test must really have left the tab');
+    assert.deepEqual(Object.keys(seen.notes), [`wav-export-${job.jobId}`], 'exactly one notification, and it is ours');
+    assert.equal(seen.badge, '✓');
+    assert.equal(await app.title(), '✓ Done · WAV Exporter for Suno');
   } finally {
     await h.close();
   }

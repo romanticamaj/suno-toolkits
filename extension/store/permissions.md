@@ -30,6 +30,19 @@ machine and none of them personal data:
 
 No token, no credential and no song content is ever placed in storage.
 
+### `notifications`
+
+An export of dozens of songs runs for many minutes, and users switch to other work while it runs.
+When a run ends, the extension shows **one** local system notification saying how it ended: all
+songs saved (with the count and the folder name), some songs not saved, paused because suno.com
+needs the user to sign in again or its tab was closed, or failed. It is shown only if the
+extension's tab is not the one the user is looking at, never when the user stopped the run
+themselves, and never during the run. Clicking it brings the extension's tab back to the front.
+
+The notification is built locally from the run's own state. It contains no song titles, no
+account details, and nothing is sent anywhere to show it. The extension shows no other
+notifications: no promotions, no reminders, nothing outside an export the user started.
+
 ### `https://suno.com/*`
 
 Two content scripts are injected into suno.com, and they are the only way the extension reaches

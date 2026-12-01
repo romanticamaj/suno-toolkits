@@ -57,6 +57,13 @@ export class OutputDir {
 
   /** Must not throw when the file is not there — callers use it to clean up a maybe-file. */
   async remove(fileName) { throw new Error('OutputDir.remove is not implemented'); }
+
+  /**
+   * A folder inside this one, created if it is not there (the per-workspace project folder).
+   * Its `name` is the path the user would recognise, `Parent/Child`.
+   * @returns {Promise<OutputDir>}
+   */
+  async dir(name) { throw new Error('OutputDir.dir is not implemented'); }
 }
 
 /** DOMException.name is the only portable way to tell "not there" from a real failure here. */
@@ -116,6 +123,11 @@ export class HandleOutputDir extends OutputDir {
     const writer = w.getWriter();
     await writer.write(text);
     await writer.close();
+  }
+
+  async dir(name) {
+    const sub = await this.handle.getDirectoryHandle(name, { create: true });
+    return new HandleOutputDir(sub, this._name ? `${this._name}/${name}` : name);
   }
 
   async remove(fileName) {

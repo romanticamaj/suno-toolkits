@@ -68,7 +68,13 @@ async function exportLakeside(app, { timeout = 120000 } = {}) {
 }
 
 const opfsWavs = (app) => app.evaluate(async () => {
-  const dir = await navigator.storage.getDirectory();
+  // Every run writes into its workspace's own folder inside the one picked (1.0.1).
+  let dir;
+  try {
+    dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Lakeside Nocturne');
+  } catch {
+    return [];
+  }
   const names = [];
   for await (const name of dir.keys()) if (name.endsWith('.wav')) names.push(name);
   return names;

@@ -29,6 +29,14 @@ const RATE_LIMIT_MIN_MS = 1000;
 const RATE_LIMIT_SPREAD_MS = 1000;
 
 /**
+ * Spacing between conversion requests (owner, 2026-12-01: "不能太頻繁，怕使用者被 ban"). The
+ * conversion runs on Suno's servers, so what this protects is the request rate their API sees,
+ * not anything local. 100 takes cost roughly three extra minutes; the transfers are unaffected.
+ */
+export const KICK_GAP_MS = 1500;
+export const KICK_JITTER_MS = 1000;
+
+/**
  * The user pressed Stop. Named `AbortError` because that is what a cancelled `fetch` throws and
  * the engine already treats the two identically — a second vocabulary for the same event would
  * only be one more thing for a caller to forget.
@@ -49,7 +57,7 @@ const legacyWaitPath = (id) => `/api/gen/${id}/wav_file/`;
 const legacyKickPath = (id) => `/api/gen/${id}/convert_wav/`;
 
 /**
- * C10 — start the conversion for every clip, `API_POOL` wide.
+ * C10 — start the conversion for every clip, `API_POOL` wide but spaced `KICK_GAP_MS` + jitter apart.
  *
  * Studio has no separate "convert" call: the first request for the download IS the trigger, so
  * this is the same path `waitWavUrl` then polls. A 429 there is deliberately not recorded —
@@ -65,9 +73,27 @@ const legacyKickPath = (id) => `/api/gen/${id}/convert_wav/`;
  * @param {string[]} clipIds
  * @returns {Promise<Record<string, number|null>>} clip id → convertError status, or null
  */
-export async function kickOff(client, route, clipIds, { pool = corePool } = {}) {
+export async function kickOff(client, route, clipIds, {
+  pool = corePool, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), random = Math.random, signal = null,
+} = {}) {
   const out = {};
+  // One shared gate: up to API_POOL requests may be outstanding, but they START one at a time,
+  // KICK_GAP_MS + jitter apart. Without it a 100-take batch opened with five requests per instant.
+  let gate = Promise.resolve();
+  let first = true;
+  const turn = () => {
+    gate = gate.then(async () => {
+      if (first) { first = false; return; }
+      // The second argument names the wait for a test clock; a real sleep ignores it.
+      if (!(signal && signal.aborted)) await sleep(KICK_GAP_MS + Math.floor(random() * KICK_JITTER_MS), 'kick-gap');
+    });
+    return gate;
+  };
   await pool(clipIds, API_POOL, async (id) => {
+    await turn();
+    // Stop: send nothing more, and do not throw — the engine would report a throw as a failed
+    // run, while the downloads after this already check the signal and end it as 'stopped'.
+    if (signal && signal.aborted) { out[id] = null; return; }
     if (route === 'studio') {
       const r = await client.apiRetry(studioPath(id));
       out[id] = r && r.__error && r.__error !== 429 ? r.__error : null;

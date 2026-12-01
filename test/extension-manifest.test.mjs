@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 test('manifest: MV3, minimal permissions, module SW, all icon files exist', () => {
   const m = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8'));
   assert.equal(m.manifest_version, 3);
-  assert.deepEqual(m.permissions, ['storage']);
+  assert.deepEqual(m.permissions, ['storage', 'notifications']);
   assert.deepEqual(m.host_permissions, ['https://suno.com/*', 'https://suno-data-uploads.s3.amazonaws.com/*']);
   assert.equal(m.background.type, 'module');
   assert.equal(m.minimum_chrome_version, '122');

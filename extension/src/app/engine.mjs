@@ -93,10 +93,17 @@ const stopReasonFor = (e) => {
  */
 export async function run(job, deps, { onChange = () => {} } = {}) {
   const {
-    client, out, fetchWav, sleep, now,
+    client, out: baseOut, fetchWav, sleep, now,
     random = Math.random, version = null, signal = null, log: sink = null,
-    transferTimeoutMs = TRANSFER_TIMEOUT_MS,
+    transferTimeoutMs = TRANSFER_TIMEOUT_MS, songNotes = null,
   } = deps;
+  /**
+   * Where this run writes. A job that names a `folder` (every run started since 1.0.1) writes into
+   * that folder inside the one the user picked — one folder per workspace. A job without one was
+   * started by an older build, and resumes where it began: moving it would make C7 miss the files
+   * already saved and download them again, which on the counted route spends the user's allowance.
+   */
+  let out = baseOut;
 
   let current = job;
   /**
@@ -281,6 +288,7 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
         if (!v.ok) throw new Error(v.reason);
 
         await out.writeText(`${p.file}.json`, JSON.stringify(p.clip, null, 2));   // C16
+        await writeNotes(p);
         emit({ type: 'clip', id: p.id, patch: { status: 'ok', size: v.size, attempts: attempt, error: null } });
         note(`${p.file} — ${v.size} bytes`);
         doneCount += 1;
@@ -315,7 +323,24 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
   // ─────────────────────────────────────────────────────────── the run
 
   /** @returns {Promise<boolean>} true when this was a dry run and nothing may be written at all */
+  /**
+   * The human-readable `<name>.txt` beside the WAV and its JSON (song-notes.mjs, built by the UI in
+   * its language). A note that cannot be written is logged, never a failed take: the WAV and the
+   * JSON are what the run promised, and retrying a transfer over a text file would spend a download.
+   */
+  const writeNotes = async (p) => {
+    if (!songNotes) return;
+    try {
+      await out.writeText(`${p.file}.txt`, songNotes(p));
+    } catch (e) {
+      note(`${p.file}.txt could not be written: ${msgOf(e)}`, 'warn');
+    }
+  };
+
   const drive = async () => {
+    // Not for a preview: a plan writes nothing, and that includes an empty folder.
+    if (current.folder && !(current.options && current.options.dryRun)) out = await baseOut.dir(current.folder);
+
     // C8 — which route, and how much allowance is left. Never guessed: a failed read used to leave
     // accessible_features undefined, which looks exactly like "no Studio access" and silently
     // picked the COUNTED route with the allowance guard disabled as well.
@@ -415,6 +440,7 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
         } catch { /* an unreadable file is simply not a finished one */ }
         if (v.ok) {
           await out.writeText(`${p.file}.json`, JSON.stringify(p.clip, null, 2));
+          await writeNotes(p);
           emit({ type: 'clip', id: p.id, patch: { status: 'skipped', size: v.size } });
           continue;
         }
@@ -436,7 +462,8 @@ export async function run(job, deps, { onChange = () => {} } = {}) {
     }
 
     // C10 — studio has no separate convert call: asking for the download IS the trigger.
-    const convertErrors = await kickOff(client, route, todo.map((p) => p.id));
+    if (todo.length > 1) note(`requesting ${todo.length} conversions, about 2 s apart so Suno is not flooded`);
+    const convertErrors = await kickOff(client, route, todo.map((p) => p.id), { sleep, random, signal });
     const ready = [];
     for (const p of todo) {
       const status = convertErrors[p.id];
