@@ -64,6 +64,10 @@ Two rules that are not style:
 
 The browser-driving scripts are deliberately not unit-tested; `--doctor` and `--dry-run` are their live smoke tests.
 
+**Before every release zip**, walk `docs/regression-checklist.md`: one row per shipped feature, with the tests that pin it and the live checks only the owner can run.
+
+**When Suno changes its API** and runs start failing, use the `suno-api-repair` skill (`.claude/skills/suno-api-repair/`). Its core is `npm run probe:api`, which compares Suno's live responses with every field the code reads. It is read-only, runs on the shared signed-in profile and spends nothing; `--wav` is opt-in. The tests run on fixtures and cannot see API drift; the probe can.
+
 ## Conventions
 
 - **Never `git add -A` or `git add .`** — this checkout is often shared with another session working in it. Stage explicit paths only. (Broad globs have twice swept another session's uncommitted work, and once moved `package.json` out of the repo.)

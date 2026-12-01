@@ -14,6 +14,7 @@
     "build:ext": "node scripts/build-extension.mjs",
     "check:ext": "node scripts/build-extension.mjs --check",
     "release:ext": "node scripts/build-extension.mjs --release",
+    "probe:api": "node scripts/api-probe.mjs",
     "postinstall-hint": "echo 'Run: npx playwright install chrome'"
   },
   "dependencies": {
