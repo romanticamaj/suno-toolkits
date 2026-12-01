@@ -43,6 +43,10 @@ change it.
 
 **WAV Exporter for Suno** — pick a workspace, tick the takes, export.
 
+> **New in 1.0.1** (in review): a folder per workspace · a readable `.txt` note beside every take ·
+> progress on the toolbar icon and one notification when it ends · gentler pacing toward Suno.
+> See the [changelog](CHANGELOG.md).
+
 <table>
 <tr>
 <td width="50%"><img src="docs/images/preview-dialog.png" alt="Preview dialog listing every file that would be written"><br><b>Preview before you spend anything.</b> Every file name, the total length, the estimated size, and what your download allowance will look like after.</td>
@@ -62,6 +66,16 @@ change it.
 - **A `.json` beside every `.wav`** with the song's full metadata as Suno returned it, **and a
   `.txt`** a person can read: style prompt, excluded styles, sliders, model, length and lyrics.
   Plus one `_download_result.json` per run.
+
+  ```
+  Music/Suno/                                 ← the folder you pick
+  └─ Lakeside Nocturne/                       ← one per workspace
+     ├─ Lakeside Nocturne - Night Air_a.wav   ← lossless, verified
+     ├─ Lakeside Nocturne - Night Air_a.json  ← everything Suno returned
+     ├─ Lakeside Nocturne - Night Air_a.txt   ← the producer's note: style, sliders, lyrics
+     ├─ …
+     └─ _download_result.json                 ← what this run did, take by take
+  ```
 - **Progress outside the tab.** The toolbar icon shows how far the run is, the tab title shows the
   count, and one system notification says how it ended if you were busy elsewhere.
 - **Gentle on Suno.** WAV requests go out one at a time, about two seconds apart.
@@ -89,6 +103,8 @@ not already, pick a workspace, pick a folder, **Start export**.
 - The session token is read from the requests suno.com itself makes, kept in that page's memory,
   and never stored, logged or sent anywhere but Suno.
 - Files are written only to the folder you choose with Chrome's own folder picker.
+- The end-of-export notification is built on your machine from the run itself; nothing is sent
+  to show it.
 
 Full policy: [`extension/store/privacy-policy.md`](extension/store/privacy-policy.md) ·
 permission-by-permission reasons: [`extension/store/permissions.md`](extension/store/permissions.md).
@@ -199,8 +215,26 @@ batch on the counted route, and stops a run if the counter moves unexpectedly.
 
 <details><summary><b>Where do my files go, and what else is stored?</b></summary>
 
-Only to the folder you pick. The extension keeps resume state, a single-run lock and your interface
-preferences in `chrome.storage.local` on your machine — never a token or song content.
+Into a folder named after the workspace, inside the folder you pick, and nowhere else. The
+extension keeps resume state, a single-run lock and your interface preferences in
+`chrome.storage.local` on your machine — never a token or song content.
+</details>
+
+<details><summary><b>Could exporting a lot get my Suno account flagged?</b></summary>
+
+It is built to look like a patient person, not a script. WAV requests go out one at a time, about
+two seconds apart with random jitter. It backs off as soon as Suno answers "too many requests" (2 s
+up to 30 s), and it never runs two exports at once. Nobody outside Suno can promise how Suno judges
+traffic, but this keeps the request rate close to clicking Download yourself.
+</details>
+
+<details><summary><b>What happens when Suno changes its site or API?</b></summary>
+
+Something will eventually break, because Suno has no public API. Run the extension's **Doctor**
+first: it names the check that fails. On the maintainer side, `npm run probe:api` compares Suno's
+live responses with every field this code reads. The [`suno-api-repair`](.claude/skills/suno-api-repair/SKILL.md)
+skill then walks the fix from failing test to a new release. Fixes ship as a normal Chrome Web Store
+update.
 </details>
 
 ---
@@ -208,19 +242,32 @@ preferences in `chrome.storage.local` on your machine — never a token or song 
 ## Develop
 
 ```bash
-npm test                          # unit tests, node:test, ~1s
+npm test                          # unit tests, node:test, ~15s
 npx playwright install chromium   # once — the E2E suite needs the full chromium build
 npm run test:e2e                  # loads the unpacked extension against a mocked suno.com
 npm run check:ext                 # manifest, permissions, core purity, locales — creates nothing
 npm run build:ext                 # dist/wav-exporter-for-suno-<version>.zip
 npm run release:ext               # same, only from a clean tree with no ext-v tag yet; prints SHA-256
+npm run probe:api                 # live API shape check on your signed-in profile — read-only
 ```
 
 The E2E suite mocks suno.com, studio-api and the WAV host, so it never spends a download. It pins
 `--test-concurrency=3` because each test launches its own Chrome; re-run a suspicious timeout with
 `--test-concurrency=1`. Plugin work: `claude --chrome --plugin-dir <path-to-this-repo>`, edit a
-`SKILL.md`, `/reload-plugins`. Conventions for contributors (and for Claude) are in
-[`CLAUDE.md`](CLAUDE.md); the extension's design system is in [`extension/DESIGN.md`](extension/DESIGN.md).
+`SKILL.md`, `/reload-plugins`.
+
+### Maintain
+
+| When | Run | What it tells you |
+|---|---|---|
+| Before every release zip | [`docs/regression-checklist.md`](docs/regression-checklist.md) | Each shipped feature, the tests that pin it, the live checks only a signed-in run can do |
+| Suno changed something | `npm run probe:api` | Every field the code reads, checked against Suno's live responses — read-only, spends nothing |
+| A fix is needed | the [`suno-api-repair`](.claude/skills/suno-api-repair/SKILL.md) skill | Symptom → probe → fixture and failing test → fix → release zip |
+| Shipping | `npm run release:ext` | The zip and its SHA-256, only from a clean, committed tree |
+
+What changed when: [`CHANGELOG.md`](CHANGELOG.md). Conventions for contributors and AI agents:
+[`CLAUDE.md`](CLAUDE.md) (Claude Code) and [`AGENTS.md`](AGENTS.md) (any other agent). The
+extension's design system: [`extension/DESIGN.md`](extension/DESIGN.md).
 
 ## License
 

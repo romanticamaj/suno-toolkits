@@ -8,6 +8,24 @@ Guidance for Claude Code working in this repo.
 
 It also ships a **Chrome extension** (`extension/`) — a second delivery form of `suno-download`, not a second product, for people who want the WAVs without Node or Claude Code. The pure logic (naming, `--only`, paging, WAV verification, billing/quota, poll reading) has its **single source of truth in `extension/src/core/`**; the Node scripts import exactly those files through `lib/download-core.mjs`, so the two can never name or verify a clip differently. Spec and progress for the extension: `docs/plans/2026-09-19-suno-download-chrome-extension.md` (+ `…-tests.md`) and `docs/plans/2026-09-19-suno-download-chrome-extension.progress.md`.
 
+## Current state (update this when it changes)
+
+As of 2026-12-01:
+- **Extension 1.0.0** is live on the Chrome Web Store, item `jhaellkdpkjjhehlkbnkngmdkeahpnne`, tagged `ext-v1.0.0`.
+- **1.0.1** is committed and its zip built (`npm run release:ext`), waiting for the owner to upload it. It adds the `notifications` permission, so the upload also needs that section of `extension/store/permissions.md` pasted into the dashboard. Tag `ext-v1.0.1` only after the owner reports it accepted. What it contains: `CHANGELOG.md`.
+- **Plugin** is at 0.14.0. 1.0.1 touched only `extension/src/app/`, so the plugin did not move.
+- **Web Store dashboard work is always the owner's.** Claude in Chrome cannot script `chrome.google.com/webstore` pages.
+
+Where the newer pieces live:
+
+| Piece | File | Notes |
+|---|---|---|
+| Spaced WAV requests | `extension/src/app/wav-source.mjs` `KICK_GAP_MS` / `KICK_JITTER_MS` | One shared gate; the wait is tagged `'kick-gap'` so test clocks keep it out of pinned sleep sequences |
+| Badge, tab title, end notification | `extension/src/app/attention.mjs` | Every browser call is injected from `main.mjs`; nothing in it may throw into a run |
+| Project folder | `OutputDir.dir()`, the job's `folder` | A job without `folder` (made by 1.0.0) resumes in the picked folder. Never "migrate" it: C7 would miss its files and download them again |
+| `<name>.txt` note | `extension/src/app/song-notes.mjs` | Labels come from `strings.mjs` `view.details`; times are UTC so the note is reproducible |
+| API drift probe | `scripts/api-probe.mjs`, `npm run probe:api` | `CONTRACT` lists every field the code reads; update it whenever a reader changes |
+
 ## The design rule: keep the model out of the loop
 
 **Every skill here is a script you launch, not a procedure you perform.** The model's job is to prepare arguments, launch one Node process, and report from its result file. That is the entire reason this repo exists.
@@ -72,7 +90,7 @@ The browser-driving scripts are deliberately not unit-tested; `--doctor` and `--
 
 - **Never `git add -A` or `git add .`** — this checkout is often shared with another session working in it. Stage explicit paths only. (Broad globs have twice swept another session's uncommitted work, and once moved `package.json` out of the repo.)
 - `--out` on `download.mjs` **defaults to the current directory**. Always pass it explicitly.
-- **Two version numbers, two triggers.** `.claude-plugin/plugin.json` is the plugin — the number `/reload-plugins` shows — and it is bumped for a change under `skills/`, `lib/` or `extension/src/core/` (core is shared, so a change there changes the skill). `extension/manifest.json` is the extension, and it is bumped only for a change the extension ships, i.e. anything under `extension/` other than `store/**` and the `.md` files. A change to `core/` is usually both. That manifest rule starts at the first release, though: the extension sits at `0.1.0` until it is submitted, it goes to `1.0.0` for the submission (see README, *Develop*), and only after that does every shipping change bump it.
+- **Two version numbers, two triggers.** `.claude-plugin/plugin.json` is the plugin — the number `/reload-plugins` shows — and it is bumped for a change under `skills/`, `lib/` or `extension/src/core/` (core is shared, so a change there changes the skill). `extension/manifest.json` is the extension, and it is bumped only for a change the extension ships, i.e. anything under `extension/` other than `store/**` and the `.md` files. A change to `core/` is usually both. The extension has been released (1.0.0), so **every shipping change bumps the manifest**. The exception is a version that is built but not yet uploaded: changes can still fold into it, but its zip must be rebuilt and the old SHA-256 thrown away. Record each version in `CHANGELOG.md`.
 - **`npm run check:ext` before committing anything under `extension/`.** It is ~1s, creates nothing, and it enforces the promises a reviewer will hold us to (permission arrays exactly as declared, core purity, locale parity, what goes in the zip).
 - The Chrome profile lives outside the repo on purpose: it holds real credentials. Never point `--profile` inside a checkout, and never commit one.
 - For the same reason, **never point the extension's output folder (the File System Access directory) inside a checkout** while testing. It is a real folder handle with write access, the run drops WAVs, sidecars and `_download_result.json` into it, and a `git add` of a path that later swept it would commit audio. Use a temp directory outside the repo.
