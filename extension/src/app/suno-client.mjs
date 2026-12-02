@@ -215,7 +215,13 @@ export class SunoClient {
   // ───────────────────────────────────────────────────────── finding a tab with a token
 
   async #establish() {
-    this.#teardown();
+    // Retired, not torn down: connect() is also called on a live connection (Doctor's D1), and the
+    // page behind the old port is still there to answer whatever is in flight on it. Dropping it
+    // would reject those calls as `disconnected` — a boot's billing read, a run's polls.
+    const old = this.#port;
+    this.#port = null;
+    this.#bridgeVersion = null;
+    this.#retire(old);
     this.#signedOutAt = null;
     // In this order: a tab of ours the user has moved to must count as theirs in the search.
     const haveOwn = await this.#ownTabIsOurs();

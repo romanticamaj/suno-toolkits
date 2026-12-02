@@ -79,6 +79,10 @@ test('title: the in-app progress words in front of the app name while running, t
   assert.equal(titleFor(job('downloading', ['ok']), EN), `1/4 exported · ${EN.appName}`);
   assert.equal(titleFor(job('done', ['ok', 'ok', 'ok', 'ok']), ZH), `✓ ${ZH.run.phase.done} · ${ZH.appName}`);
   assert.equal(titleFor(job('idle'), ZH), ZH.appName);
+  // Before the workspace is listed the run has no takes yet. A live run (2026-12-03) titled its
+  // tab "已匯出 0/0" for that second, which reads as "nothing to export"; the stage is said instead.
+  assert.equal(titleFor(job('billing', [], 0), ZH), `${ZH.run.phase.billing} · ${ZH.appName}`);
+  assert.equal(titleFor(job('listing', [], 0), EN), `${EN.run.phase.listing} · ${EN.appName}`);
 });
 
 // ───────────────────────────────────────────────────────────────── notification text

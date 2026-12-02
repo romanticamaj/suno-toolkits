@@ -516,6 +516,28 @@ export function createUi({
   }
 
   /**
+   * A run reads billing itself, before and after, and that last reading is the freshest the page
+   * has: after a counted run the boot's figure is out of date, and if the boot's read was lost
+   * the header would otherwise say "—" until a reload. Only a reading the engine accepted is taken
+   * (billingShape again, so a drifted response is still refused rather than shown).
+   */
+  function adoptRunBilling(job) {
+    const usage = job && (job.usageAfter || job.usageBefore);
+    if (!usage || !job.wavRoute) return;
+    const shape = billingShape({ accessible_features: [], download_usage: usage });
+    if (!shape.ok) return;
+    state.route = job.wavRoute;
+    state.usage = {
+      used: usage.current_period_downloads_used,
+      limit: usage.current_period_downloads_limit,
+    };
+    paintBilling();
+    const fill = $('#allowance .meter-fill');
+    fill.style.width = `${state.usage.limit > 0
+      ? Math.min(100, Math.round((state.usage.used / state.usage.limit) * 100)) : 0}%`;
+  }
+
+  /**
    * Route and allowance from whatever the last billing read produced. The meter is HIDDEN until
    * there is a reading: an empty track next to "—" looks like an account with nothing spent on
    * it, which is a different and much more reassuring claim than "we could not ask".
@@ -1728,7 +1750,9 @@ export function createUi({
       const c = job.clips[id];
       if (!c) continue;
       if (c.status !== 'pending') settled += 1;
-      if (c.size) bytes += c.size;
+      // Only what this run moved: a take found already saved carries its size too, and counting
+      // it said "Downloaded 555 MB" over a run that fetched nothing, and inflated the speed.
+      if (c.size && c.status !== 'skipped') bytes += c.size;
     }
     const pct = s.selected ? Math.round((settled / s.selected) * 100) : 0;
     $('#prog-fill').style.width = `${pct}%`;
@@ -2024,6 +2048,7 @@ export function createUi({
     state.job = final;
     paintJob(final);
     paintOutcome(final, dryRun);
+    adoptRunBilling(final);
     // Outside the tab: the badge's verdict, and one notification if the user is elsewhere.
     if (!dryRun) {
       try { attention.finish(final, S); } catch { /* a side show; the outcome is already painted */ }

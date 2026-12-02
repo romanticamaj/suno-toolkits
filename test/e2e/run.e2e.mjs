@@ -247,6 +247,56 @@ test('a run that ends while the user is on another tab says so in one notificati
   }
 });
 
+test('a header that lost its first billing read shows the run’s own reading once the run ends', async () => {
+  // Found on a live run (2026-12-03): the boot's billing read was lost and the header said "—"
+  // for route and allowance through two whole exports, although every run read billing itself
+  // twice. On the counted route the same gap means a header still showing the allowance from
+  // before the run. The run's last reading is the freshest the page has, so the header takes it.
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    await installMockSuno(h.context, {
+      fixturesDir, wavSeconds: 'clip', billingBehaviour: (n) => (n === 1 ? { __http: 500 } : null),
+    });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+    assert.equal((await app.textContent('#route .v')).trim(), '—', 'the staged failure must really have landed');
+    await app.click('#start');
+    await waitForOutcome(app);
+    assert.equal((await app.textContent('#route .v')).trim(), 'Studio · uncounted');
+    assert.match(await app.textContent('#allowance .v'), /^3\/60/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('exporting the same workspace again downloads nothing, and the screen does not claim it did', async () => {
+  // Found on a live run (2026-12-03): the second export of a 19-take workspace found every take
+  // already saved, transferred 0 bytes, and still said "Downloaded 555.3 MB" — the size of what
+  // was already on disk. The same sum fed the speed, so a resume would have shown a speed no
+  // connection has. Only bytes this run moved count.
+  const h = await launchWithExtension({ outMode: 'opfs' });
+  try {
+    const mock = await installMockSuno(h.context, { fixturesDir, wavSeconds: 'clip' });
+    await openSuno(h);
+    const app = await openAppOnLakeside(h);
+    await app.click('#start');
+    await waitForOutcome(app);
+    assert.match(await app.textContent('#stat-bytes .v'), /MB/);
+
+    const wavGets = () => mock.requests.filter((r) => r.path.startsWith('/wav/')).length;
+    const before = wavGets();
+    await app.click('#progress-close');
+    await app.click('#start');
+    await waitForOutcome(app);
+    assert.equal(wavGets(), before, 'nothing is fetched twice');
+    assert.deepEqual(await resultTexts(app), ['Already saved', 'Already saved', '', 'Already saved']);
+    assert.equal(await app.textContent('#stat-bytes .v'), '0 kB');
+    assert.equal(await app.textContent('#stat-speed .v'), '—');
+  } finally {
+    await h.close();
+  }
+});
+
 test('E-5: a take that is still rendering is waited for rather than silently skipped', async () => {
   const h = await launchWithExtension({ outMode: 'opfs' });
   try {

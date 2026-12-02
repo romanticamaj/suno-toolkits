@@ -4,7 +4,7 @@
 
 **類別：** Productivity（生產力工具）
 **語言：** English、繁體中文 (zh_TW)
-**隱私權政策 URL：** `https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`
+**隱私權政策 URL：** `https://www.garyhsieh.com/suno-toolkits/privacy`
 
 ## 名稱（上限 45 字元）
 
@@ -15,7 +15,7 @@ WAV Exporter for Suno
 ## 簡短說明（上限 132 字元）
 
 <!-- summary -->
-把你自己的 Suno 歌曲匯出成無損 WAV，並附上完整 metadata，存進你選的資料夾。非官方工具，開放原始碼。
+把你自己的 Suno 歌曲匯出成無損 WAV，並附上完整 metadata，存進你選的資料夾。非官方工具。
 <!-- /summary -->
 
 ## 詳細說明
@@ -44,6 +44,4 @@ WAV Exporter for Suno
 匯出 WAV 需要你的 Suno 方案包含 WAV 下載。本擴充功能無法授予、延長或繞過你方案允許的範圍，也沒有任何「強制」或「略過」選項。走會計數的一般下載（legacy）路徑時，它會先讀取剩餘的下載次數，批次超過就拒絕開始；不論走哪條路徑，匯出過程中都會持續核對下載計數，一旦出現預期外的變動就立刻停止。
 
 本工具為非官方工具，與 Suno, Inc. 無關聯，亦未經其背書或贊助。「Suno」是 Suno, Inc. 的商標。你使用 Suno 仍受 Suno 服務條款約束。
-
-開放原始碼，MIT 授權：https://github.com/romanticamaj/suno-toolkits
 <!-- /description -->

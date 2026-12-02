@@ -38,6 +38,8 @@ export function titleFor(job, S) {
   if (!job || !job.phase || job.phase === 'idle') return S.appName;
   if (EARLY.has(job.phase) || MOVING.has(job.phase)) {
     const s = summary(job);
+    // No takes yet (billing, listing): a count would read "0/0", so the stage is said instead.
+    if (!s.selected) return `${S.run.phase[job.phase] || job.phase} · ${S.appName}`;
     return `${S.run.progress(s.ok, s.selected)} · ${S.appName}`;
   }
   const mark = badgeFor(job).text;

@@ -113,9 +113,9 @@ check before a `.zip` is produced.
 
 **Privacy policy URL**
 
-`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`
+`https://www.garyhsieh.com/suno-toolkits/privacy`
 
-This URL only works once the repository is public. See `README.md` in this directory.
+The page on the author's site; `privacy-policy.md` in this directory is its source and the two are kept identical.
 
 ---
 

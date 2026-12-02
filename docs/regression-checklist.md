@@ -96,6 +96,21 @@ All four automated gates green, then the L- rows that the release touched.
 - **Live (L-R5):** open one `.txt` from a real export in Notepad: the Chinese reads correctly
   (UTF-8), and the style, lyrics and sliders match the details panel for that take.
 
+### R-6 · Found by the live run of 2026-12-03 (19 real takes, Studio route)
+The first full signed-in run of the 1.0.1 build: 19/19 saved, 48 kHz / 16-bit stereo verified,
+allowance 0/60 → 0/60, one notification while away, the second export entirely "Already saved".
+It also found four defects no mock had shown. Each is now pinned:
+
+| Defect | Test that pins it |
+|---|---|
+| Doctor pressed during boot tore the bridge port down; the in-flight billing read died and the header said "—" all session | `test/suno-client.test.mjs` "connect() again while a call is in flight lets that call finish…" |
+| Header route/allowance never refreshed from a run's own billing reads | `test/e2e/run.e2e.mjs` "a header that lost its first billing read shows the run's own reading…" |
+| "Downloaded 555.3 MB" (and speed) counted takes already on disk | `test/e2e/run.e2e.mjs` "exporting the same workspace again downloads nothing…" |
+| Tab title "0/0 exported" before the listing | `test/attention.test.mjs` "title: …" (billing / listing phases) |
+
+- **Live (L-R6):** open the app and press Doctor at once, before the workspace list appears; the
+  header must still fill in route and allowance.
+
 ---
 
 ## Standing contracts (any release)

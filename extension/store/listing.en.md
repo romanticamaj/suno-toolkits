@@ -4,7 +4,7 @@ Copy the marked blocks into the corresponding fields in the Chrome Web Store das
 
 **Category:** Productivity
 **Languages:** English, 繁體中文 (zh_TW)
-**Privacy policy URL:** `https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`
+**Privacy policy URL:** `https://www.garyhsieh.com/suno-toolkits/privacy`
 
 ## Name (max 45 characters)
 
@@ -15,7 +15,7 @@ WAV Exporter for Suno
 ## Short description (max 132 characters)
 
 <!-- summary -->
-Export your own Suno songs as lossless WAV with full metadata, into a folder you choose. Unofficial, open source.
+Export your own Suno songs as lossless WAV with full metadata, into a folder you choose. Unofficial.
 <!-- /summary -->
 
 ## Detailed description
@@ -44,6 +44,4 @@ The extension uses the Suno session you are already signed in with in the same b
 Exporting WAV requires a Suno plan that includes WAV downloads. This extension cannot grant, extend or work around what your plan allows, and it has no "force" or "bypass" option of any kind. On the counted (legacy) download route it reads your remaining allowance and refuses to start a batch larger than it; on every route it re-reads your download counter while it works and stops at once if the counter moves unexpectedly.
 
 Not affiliated with, endorsed by, or sponsored by Suno, Inc. "Suno" is a trademark of Suno, Inc. Your use of Suno remains subject to Suno's Terms of Service.
-
-Open source, MIT licensed: https://github.com/romanticamaj/suno-toolkits
 <!-- /description -->

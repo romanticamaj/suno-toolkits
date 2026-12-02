@@ -26,16 +26,15 @@ short description fit Chrome's silent 45- and 132-character truncation.
 
 ## Four things the site owner has to decide before submitting
 
-1. **Is the repository public?** *Decided: yes — the policy URL returns 200.* The privacy policy URL
-   (`https://github.com/romanticamaj/suno-toolkits/blob/main/extension/store/privacy-policy.md`)
-   only resolves if `romanticamaj/suno-toolkits` is public. A reviewer who gets a 404 on that field
-   rejects the submission. If the repo is to stay private, publish the policy somewhere that is
-   reachable without signing in — GitHub Pages from a small public repo is the cheapest option —
-   and put that URL in the listing files and in `permissions.md` instead.
-2. **The developer name and contact.** The dashboard requires a published developer name and, for a
-   verified publisher, an email address. Neither is written into these files: the policy points at
-   GitHub issues on purpose, so that no personal email ends up in a document that is public
-   forever. Decide what the dashboard shows.
+1. **Where the privacy policy lives.** *Decided 2026-12-03:* on the author's site,
+   `https://www.garyhsieh.com/suno-toolkits/privacy` (source: `privacy-policy.md` here; the site
+   repo `garyhsieh` carries the rendered copy, and the two must be changed together). The listing
+   files and `permissions.md` give that URL. The store's homepage and support links go to
+   `https://www.garyhsieh.com/suno-toolkits` (contact: `#contact`). The listing does not mention
+   open source or GitHub.
+2. **The developer name and contact.** *Decided 2026-12-03:* the contact is the `#contact` section
+   of the page above, which uses the address the author's site already publishes. These files
+   name no email of their own.
 3. **Does the "Studio route did not increase the counter" sentence stay in the listing?** Both
    `listing.en.md` and `listing.zh_TW.md` carry it, hedged as a September 2026 measurement rather
    than a promise. The risk is not that it is untrue — it is that a reviewer can read it as the

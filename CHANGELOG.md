@@ -39,6 +39,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 #### Fixed
 - At 1280 px wide, the header (allowance ⓘ, language, version) and the run dock no longer overlap.
+- Pressing **Doctor** while the page was still loading cut off the reads already in flight, and the
+  header then showed the WAV route and allowance as "—" for the rest of the session. Reconnecting
+  now lets those reads finish. (Found on a live run, 2026-12-03.)
+- After an export the header shows the run's own billing reading, so it is never "—" or out of
+  date after a run.
+- Exporting a workspace that is already saved no longer says "Downloaded 555 MB" when nothing was
+  fetched; size and speed count only what the run transferred.
+- The tab title no longer reads "0/0 exported" before the workspace is listed; it names the stage.
 
 ### 1.0.0 — 2026-11-28, live on the [Chrome Web Store](https://chromewebstore.google.com/detail/wav-exporter-for-suno/jhaellkdpkjjhehlkbnkngmdkeahpnne)
 

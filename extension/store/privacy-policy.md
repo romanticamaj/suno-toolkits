@@ -1,18 +1,17 @@
 # Privacy Policy — WAV Exporter for Suno
 
-**Effective date: 2026-11-06**
+**Effective date: 2026-11-06** · **Last updated: 2026-12-03** (version 1.0.1)
 
 This policy describes the Chrome extension *WAV Exporter for Suno*. The English text is
 authoritative; a 繁體中文 translation follows it.
 
 ## Who publishes this
 
-WAV Exporter for Suno is an open-source project. The source of the extension, and of this policy,
-is at https://github.com/romanticamaj/suno-toolkits
+WAV Exporter for Suno is published by Gary Hsieh (謝冠宇). This policy is published at
+https://www.garyhsieh.com/suno-toolkits/privacy
 
-Questions, corrections and privacy requests: open an issue at
-https://github.com/romanticamaj/suno-toolkits/issues — that is the contact channel for this
-extension. No email address is collected from users, and none is published here.
+Questions, corrections and privacy requests: https://www.garyhsieh.com/suno-toolkits#contact — that
+is the contact channel for this extension. No email address is collected from users.
 
 ## What we collect
 
@@ -73,15 +72,27 @@ No token, no song audio and no personal data is kept in either store.
 ## What is written to disk, and where
 
 Only into the folder **you** choose yourself through Chrome's folder picker. The extension has no
-access to any other folder. Into that one folder it writes:
+access to any other folder. Inside that folder it creates one subfolder per Suno workspace, named
+after the workspace, and writes into it:
 
 - the WAV file for each song you selected,
 - a `<filename>.json` sidecar next to each WAV, holding that song's metadata as Suno returned it,
+- a `<filename>.txt` note next to each WAV: the same song details (title, style prompt, lyrics,
+  model, length, sliders) in plain text, for you to read,
 - one `_download_result.json` summarising the run.
 
 The extension reads files back from that folder for one purpose only: to check its own work —
 whether a WAV it wrote earlier is already complete and belongs to the song it was meant for, so it
 can skip re-downloading it. It does not index, scan, upload or transmit the contents of your folder.
+
+## Notifications and the toolbar icon
+
+While an export runs, the extension's toolbar icon shows its progress and the tab title shows the
+count. When an export ends while you are in another tab or window, the extension shows **one**
+system notification saying how it ended (the `notifications` permission). The notification is
+created on your computer by Chrome; its text is the export's result, and nothing about it is sent
+anywhere. No notification is shown while you are looking at the extension's tab, or when you
+stopped the export yourself.
 
 ## Network connections
 
@@ -98,8 +109,8 @@ There is no analytics endpoint, no crash reporter, no telemetry of any kind, and
 the extension loads no script, stylesheet, font or frame from anywhere outside its own package.
 
 A few links open a page in a new tab, and only when you click them: a song's page on suno.com
-("Listen on Suno"), suno.com itself (to sign in), and the author's homepage (garyhsieh.com). The
-extension sends nothing with them; what that page does is up to that site.
+("Listen on Suno"), suno.com itself (to sign in), and the extension's page on the author's site
+(garyhsieh.com/suno-toolkits). The extension sends nothing with them; what that page does is up to that site.
 
 ## Retention and deletion
 
@@ -123,8 +134,7 @@ and it collects no information from anyone, including children.
 
 ## Changes to this policy
 
-Changes are made by editing this file in the public repository, together with the effective date at
-the top. The commit history of the file is its change log.
+Changes are made by updating this page, together with the dates at the top.
 
 ## Relationship with Suno
 
@@ -141,18 +151,17 @@ around any part of what your plan allows.
 
 # 隱私權政策 — WAV Exporter for Suno（繁體中文譯本）
 
-**生效日期：2026-11-06**
+**生效日期：2026-11-06** · **最後更新：2026-12-03**（1.0.1 版）
 
 本譯本供參考；若與上方英文版有出入，以英文版為準。
 
 ## 發布者與聯絡方式
 
-WAV Exporter for Suno 是開放原始碼專案，原始碼與本政策都放在
-https://github.com/romanticamaj/suno-toolkits
+WAV Exporter for Suno 由謝冠宇（Gary Hsieh）發布。本政策公布於
+https://www.garyhsieh.com/suno-toolkits/privacy
 
-有問題、發現錯誤，或想提出隱私相關請求，請到
-https://github.com/romanticamaj/suno-toolkits/issues 開 issue，這是本擴充功能的聯絡管道。我們不向使
-用者收集電子郵件地址，這裡也不公布任何電子郵件。
+有問題、發現錯誤，或想提出隱私相關請求，請到 https://www.garyhsieh.com/suno-toolkits#contact ，
+這是本擴充功能的聯絡管道。我們不向使用者收集電子郵件地址。
 
 ## 我們收集什麼
 
@@ -204,15 +213,23 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 
 ## 會寫入哪裡
 
-只寫入**你自己**透過 Chrome 資料夾選擇器親自選定的資料夾。擴充功能無法存取任何其他資料夾。它在那個
-資料夾裡寫入：
+只寫入**你自己**透過 Chrome 資料夾選擇器親自選定的資料夾。擴充功能無法存取任何其他資料夾。它會在那個
+資料夾裡為每個 Suno 工作區建立一個以工作區命名的子資料夾，並寫入：
 
 - 你勾選的每首歌的 WAV 檔，
 - 每個 WAV 旁邊一個 `<檔名>.json`，內容是 Suno 回傳的該首歌 metadata，
+- 每個 WAV 旁邊一個 `<檔名>.txt`，用純文字列出同一首歌的資料（標題、風格提示詞、歌詞、模型、長度、
+  滑桿參數），方便你閱讀，
 - 一個 `_download_result.json`，摘要這次執行的結果。
 
 擴充功能只為了一件事讀取該資料夾裡的檔案：檢查自己先前寫出的 WAV 是否已經完整、是否確實屬於那首歌，
 以便跳過不必重新下載。它不會索引、掃描、上傳或傳送你資料夾裡的內容。
+
+## 通知與工具列圖示
+
+匯出進行中，擴充功能的工具列圖示會顯示進度，分頁標題會顯示數量。匯出結束時，如果你正在別的分頁或視窗，
+擴充功能會顯示**一則**系統通知，告訴你結果（`notifications` 權限）。通知由 Chrome 在你的電腦上產生，
+內容就是這次匯出的結果，不會送到任何地方。你正在看擴充功能分頁時，或是你自己按了停止，都不會跳通知。
 
 ## 連線對象
 
@@ -229,7 +246,7 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 型或 frame。
 
 有幾個連結會開新分頁，而且只有在你點擊時才會開：某首歌在 suno.com 的頁面（「在 Suno 上聽」）、suno.com
-本身（登入用），以及作者的個人網站（garyhsieh.com）。擴充功能不會隨之送出任何資料；那個頁面怎麼運作由該
+本身（登入用），以及作者網站上本擴充功能的介紹頁（garyhsieh.com/suno-toolkits）。擴充功能不會隨之送出任何資料；那個頁面怎麼運作由該
 網站決定。
 
 ## 保留與刪除
@@ -251,8 +268,7 @@ token 只用來代你呼叫 Suno 的 API，且僅限這四件事：
 
 ## 政策變更
 
-變更方式是修改公開儲存庫中的這個檔案，並同時更新最上方的生效日期。檔案的 commit 歷史就是它的變更紀
-錄。
+變更方式是更新本頁，並同時更新最上方的日期。
 
 ## 與 Suno 的關係
 

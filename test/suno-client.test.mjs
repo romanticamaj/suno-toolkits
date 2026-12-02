@@ -291,6 +291,27 @@ test('calls in flight when the port drops reject with code disconnected rather t
   await assert.rejects(() => pending, (e) => e.code === 'disconnected');
 });
 
+test('connect() again while a call is in flight lets that call finish, so Doctor never cuts a read off', async () => {
+  // Found on a live run (2026-12-03): pressing Doctor while the page was still booting called
+  // connect() a second time, which tore the working port down; the boot's billing read rejected
+  // `disconnected`, its note was overwritten by the workspace list's, and the header showed
+  // route and allowance as "—" for the rest of the session. A run's polls would die the same way.
+  const held = [];
+  const handler = (msg, port) => {
+    if (msg.op === 'api' && msg.path === '/api/billing/info/') { held.push(() => port.emit({ id: msg.id, result: { ok: 1 } })); return; }
+    return defaultHandler(msg, port);
+  };
+  const h = connected({ handler });
+  await h.client.connect();
+  const billing = h.client.apiRetry('/api/billing/info/');
+  await new Promise((r) => setTimeout(r, 0));
+  await h.client.connect();          // Doctor's D1
+  for (const answer of held) answer();
+  assert.deepEqual(await billing, { ok: 1 });
+  // …and the new connection works too.
+  assert.deepEqual(await h.client.api('/api/after/'), { echo: '/api/after/' });
+});
+
 test('when the reconnect also fails the error is code disconnected, not a second silent retry', async () => {
   const h = connected();
   await h.client.connect();
