@@ -1,25 +1,13 @@
 /**
- * E-9. The three Chrome Web Store listing screenshots, generated from the mock.
+ * E-9. The three Chrome Web Store listing moments, rendered against the mock at 1280×800.
  *
- * This file is both a test and a *generator*, and the split is deliberate:
+ * A layout check only: it proves the select / mid-export / done screens still render at the
+ * listing size, and writes its PNGs to a temp directory that is deleted afterwards.
  *
- *   - As a test it proves the three product moments still render at the listing size (1280×800).
- *     A listing image is the only part of this extension a stranger sees before installing it, and
- *     a layout that breaks at exactly that viewport would otherwise be found by a reviewer.
- *   - As a generator it produces extension/store/screenshots/0{1,2,3}-*.png — but only when
- *     UPDATE_SCREENSHOTS=1 is set. Playwright PNGs are not byte-stable (font hinting and
- *     anti-aliasing differ per machine and per Chromium build), so writing them on every run
- *     would leave a dirty working tree after `npm run test:e2e` and make every diff noise.
- *
- *       PowerShell:  $env:UPDATE_SCREENSHOTS='1'; npm run test:e2e; $env:UPDATE_SCREENSHOTS=''
- *       Git Bash:    UPDATE_SCREENSHOTS=1 npm run test:e2e
- *
- *     Check `git diff --stat` on extension/store/screenshots/ before committing a regeneration.
- *
- * 站長決策 §0 principle 3: every pixel here comes from test/fixtures/suno-api — invented
- * workspaces, invented takes, an invented 3/60 allowance. No screenshot may ever be taken
- * against a real signed-in account, which is the other reason this runs against the mock and
- * not against suno.com.
+ * It no longer produces extension/store/screenshots/. Since 2026-12-03 (owner decision) the
+ * published screenshots are real ones taken on the owner's account; see extension/store/README.md,
+ * "The screenshots". Nothing here may write into the checkout, or a test run would replace them
+ * with mock images.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +19,6 @@ import { launchWithExtension } from './_harness.mjs';
 import { installMockSuno, studioReadyUrl } from './mock-suno.mjs';
 
 const fixturesDir = path.resolve(fileURLToPath(new URL('../fixtures/suno-api', import.meta.url)));
-const REPO_DIR = path.resolve(fileURLToPath(new URL('../../extension/store/screenshots', import.meta.url)));
 
 const LAKESIDE = 'Lakeside Nocturne';
 const NIGHT_A = '11111111-1111-4111-8111-111111111111';
@@ -109,12 +96,6 @@ test('E-9: the three listing screenshots render at 1280x800 against the mock', a
       assert.deepEqual(pngSize(f), { w: 1280, h: 800 }, n);
     }
 
-    // The only step that touches the checkout, and only on request — see the header.
-    if (process.env.UPDATE_SCREENSHOTS === '1') {
-      fs.mkdirSync(REPO_DIR, { recursive: true });
-      for (const n of SHOTS) fs.copyFileSync(path.join(outDir, n), path.join(REPO_DIR, n));
-      console.log(`UPDATE_SCREENSHOTS=1 — refreshed ${SHOTS.length} files in extension/store/screenshots/`);
-    }
   } finally {
     await h.close();
     fs.rmSync(outDir, { recursive: true, force: true });

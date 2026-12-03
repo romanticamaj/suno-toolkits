@@ -28,7 +28,7 @@ All four automated gates green, then the L- rows that the release touched.
   yet (known gap).
 - **Live / visual (L-R1):** at a 1280-px-wide window, open a workspace, then start a run. The
   allowance ⓘ must not touch the language select, the version must not crowd the name, and no dock
-  button may overlap another. Re-check the store screenshots in `extension/store/screenshots/`.
+  button may overlap another. Re-check the store screenshots in `extension/store/screenshots/` (real-account captures since 2026-12-03; see `extension/store/README.md`).
 
 ### R-2 · Spaced WAV requests ("don't get the user banned")
 - **Rule:** conversion requests start one at a time, `KICK_GAP_MS` (1500) + up to
