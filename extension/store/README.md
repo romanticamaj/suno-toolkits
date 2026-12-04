@@ -12,7 +12,9 @@ source file can reach a reviewer unnoticed.
 | `listing.en.md` | English store listing: name, short description, detailed description, category. Fields to paste are inside `<!-- name -->` / `<!-- summary -->` / `<!-- description -->` markers |
 | `listing.zh_TW.md` | The same, in 繁體中文, for the zh_TW locale of the listing |
 | `permissions.md` | Everything the review forms ask for: single purpose, one justification per declared permission, the remote-code answer, and a suggested answer to every question on the privacy practices form |
-| `promo-440x280.png` | Small promo tile, 440×280 — `node scripts/make-icons.mjs --promo` |
+| `promo-440x280.jpg` | Small promo tile, 440×280, **the one uploaded** (2026-12-04): headline + the real hero screenshot — see *The promo tile and the icons* |
+| `promo-marquee-1400x560.jpg` | Marquee promo tile, 1400×560, uploaded with it |
+| `promo-440x280.png` | The text-free tile `node scripts/make-icons.mjs --promo` draws. Not uploadable as is (it has an alpha channel); kept because the icons and it come from one deterministic generator |
 | `screenshots/01-select.png` | 1280×800, real account — see *The screenshots* |
 | `screenshots/02-progress.png` | 1280×800 — ″ |
 | `screenshots/03-done.png` | 1280×800 — ″ |
@@ -92,8 +94,14 @@ node scripts/make-icons.mjs            # extension/icons/icon{16,32,48,128}.png
 node scripts/make-icons.mjs --promo    # ...and store/promo-440x280.png
 ```
 
-The tile carries no text on purpose. A wordmark drawn in pixels looks like one; set the listing
-copy over this tile in whatever tool you like.
+That generated tile carries no text and has an alpha channel, which the dashboard refuses ("24-bit
+PNG, no alpha"). The tiles actually on the listing are the two `.jpg` files: dark background, the
+headline "Your Suno songs as lossless WAV" in Archivo with WAV in the accent blue `#4c8dff`, and
+`docs/images/hero-dark.png` beside it — the same look as the English promo reel's cover. They were
+rendered from a small HTML page with Playwright; to change one, redraw it at the same pixel size and
+save it as JPEG (no alpha), then upload it under *Graphic assets*.
+
+The listing's promo video is the English reel on YouTube: `https://www.youtube.com/watch?v=JjcYutUrbYs`.
 
 ## The screenshots
 
