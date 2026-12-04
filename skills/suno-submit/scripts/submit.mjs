@@ -459,7 +459,12 @@ async function ensureModel(model) {
 }
 
 async function ensureMoreOptions() {
-  const hasSliders = async () => page.evaluate(() => !!document.querySelector('[aria-label="Weirdness"]'));
+  // Since 2026-12 Suno keeps the More Options sliders in the DOM while collapsed, inside an
+  // `inert` container — present but unfocusable. Existence alone no longer means "expanded".
+  const hasSliders = async () => page.evaluate(() => {
+    const el = document.querySelector('[aria-label="Weirdness"]');
+    return !!el && !el.closest('[inert]');
+  });
   if (await hasSliders()) return;
   const btn = page.locator('text=More Options').first();
   if (await btn.count().catch(() => 0)) { await btn.click().catch(() => {}); await sleep(1500); }
