@@ -4,9 +4,12 @@
 
 **Export your Suno songs as lossless WAV — from a Chrome extension or from Claude Code.**
 
-Batch-submit prompts, then download whole workspaces as 48 kHz / 16-bit WAV with a full-metadata
-JSON beside every file. No API keys, no servers, no anti-bot tricks: it works through the Suno
-session you are already signed in with.
+English · [繁體中文](README.zh-TW.md)
+
+On suno.com a WAV comes out one song at a time, and the style prompt, lyrics and slider settings
+that made it stay behind on the site. This exports a whole workspace in one go — 48 kHz / 16-bit
+WAV, verified, with every prompt, lyric and setting saved beside each file. No API keys, no
+servers, no anti-bot tricks: it works through the Suno session you are already signed in with.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Chrome Web Store](https://img.shields.io/chrome-web-store/v/jhaellkdpkjjhehlkbnkngmdkeahpnne?label=Chrome%20Web%20Store&logo=googlechrome&logoColor=white&color=4c8dff)](https://chromewebstore.google.com/detail/wav-exporter-for-suno/jhaellkdpkjjhehlkbnkngmdkeahpnne)
@@ -14,6 +17,10 @@ session you are already signed in with.
 ![No telemetry](https://img.shields.io/badge/telemetry-none-2ea043)
 
 <img src="docs/images/hero-dark.png" alt="WAV Exporter for Suno: a workspace open, takes ticked, ready to export" width="900">
+
+**▶ [Watch the 40-second demo](https://www.youtube.com/watch?v=JjcYutUrbYs)** ·
+[Add to Chrome](https://chromewebstore.google.com/detail/wav-exporter-for-suno/jhaellkdpkjjhehlkbnkngmdkeahpnne) ·
+[Project page](https://www.garyhsieh.com/suno-toolkits)
 
 </div>
 
@@ -67,15 +74,21 @@ change it.
   `.txt`** a person can read: style prompt, excluded styles, sliders, model, length and lyrics.
   Plus one `_download_result.json` per run.
 
+  A real export, six takes from one workspace:
+
   ```
-  Music/Suno/                                 ← the folder you pick
-  └─ Lakeside Nocturne/                       ← one per workspace
-     ├─ Lakeside Nocturne - Night Air_a.wav   ← lossless, verified
-     ├─ Lakeside Nocturne - Night Air_a.json  ← everything Suno returned
-     ├─ Lakeside Nocturne - Night Air_a.txt   ← the producer's note: style, sliders, lyrics
+  Music/Suno/                                                  ← the folder you pick
+  └─ Jazzhop Cafe 20260824/                                    ← one per workspace
+     ├─ Jazzhop Cafe 20260824 - Jazzhop Cafe_111 淡水 慢板_a.wav   ← 32 MB, lossless, verified
+     ├─ Jazzhop Cafe 20260824 - Jazzhop Cafe_111 淡水 慢板_a.json  ← everything Suno returned
+     ├─ Jazzhop Cafe 20260824 - Jazzhop Cafe_111 淡水 慢板_a.txt   ← the producer's note: style, sliders, lyrics
+     ├─ Jazzhop Cafe 20260824 - Jazzhop Cafe_110 竹圍 慢板_a.wav
      ├─ …
-     └─ _download_result.json                 ← what this run did, take by take
+     └─ _download_result.json                                  ← what this run did, take by take
   ```
+
+  File names are `<workspace> - <title>_<take>`; `_a`, `_b` tell apart the takes Suno makes from one
+  prompt.
 - **Progress outside the tab.** The toolbar icon shows how far the run is, the tab title shows the
   count, and one system notification says how it ended if you were busy elsewhere.
 - **Gentle on Suno.** WAV requests go out one at a time, about two seconds apart.
